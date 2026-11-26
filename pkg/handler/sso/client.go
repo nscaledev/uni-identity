@@ -308,6 +308,11 @@ func (c *Client) Update(ctx context.Context, organizationID ids.OrganizationID, 
 			return nil, errors.HTTPConflict().WithError(err)
 		}
 
+		// A delete that lands between the read and the patch leaves no record.
+		if kerrors.IsNotFound(err) {
+			return nil, errors.HTTPNotFound().WithError(err)
+		}
+
 		return nil, fmt.Errorf("%w: failed to patch sso configuration", err)
 	}
 

@@ -910,6 +910,25 @@ func TestSSOUpdate(t *testing.T) {
 		require.Equal(t, ssoString("con_1"), record.Spec.ConnectionID)
 	})
 
+	t.Run("When the record is deleted between the read and the patch it returns not found", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, &interceptor.Funcs{
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if err := c.Delete(ctx, obj); err != nil {
+					return err
+				}
+
+				return c.Patch(ctx, obj, patch, opts...)
+			},
+		}, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_2"))
+		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
+		ssoRequireNoRecord(t, store)
+	})
+
 	t.Run("When the stored record carries a creation time it keeps it", func(t *testing.T) {
 		t.Parallel()
 

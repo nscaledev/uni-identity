@@ -18,7 +18,7 @@ All four routes live on `/api/v1/organizations/{organizationID}/sso`. They are
 | --- | --- | --- | --- |
 | `GET` | 200 with the record | 401, 403, 404, 500 | 404 means that SSO is not configured. The handler never returns an empty record. |
 | `POST` | 201 with the record | 400, 401, 403, 404, 409, 500 | 409 when the record exists. |
-| `PUT` | 200 with the record | 400, 401, 403, 404, 409, 500 | The request replaces the full spec: an absent `defaultGroupId` means "no access". 409 when the record changed between the read and the patch of the request. |
+| `PUT` | 200 with the record | 400, 401, 403, 404, 409, 500 | The request replaces the full spec: an absent `defaultGroupId` means "no access". 409 when the record changed between the read and the patch of the request. 404 when no record exists, also when a delete lands between the read and the patch. |
 | `DELETE` | 200, no body | 401, 403, 404, 500 | Allowed in every state. |
 
 The request carries no version. Two writes that do not overlap in the handler both
