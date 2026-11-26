@@ -167,3 +167,34 @@ func TestOrganizationSSOScope(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "Namespaced", spec["scope"])
 }
+
+// TestOrganizationSSOMarkers checks the category, the status sub-resource and
+// the state print column that the CRD markers must produce.
+func TestOrganizationSSOMarkers(t *testing.T) {
+	t.Parallel()
+
+	crd, _ := loadOrganizationSSOSchema(t)
+
+	spec, ok := crd["spec"].(map[string]any)
+	require.True(t, ok)
+
+	names, ok := spec["names"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, []any{"unikorn"}, names["categories"])
+
+	versions, ok := spec["versions"].([]any)
+	require.True(t, ok)
+
+	version, ok := versions[0].(map[string]any)
+	require.True(t, ok)
+
+	subresources, ok := version["subresources"].(map[string]any)
+	require.True(t, ok)
+	require.Contains(t, subresources, "status")
+
+	columns := []any{
+		map[string]any{"name": "state", "type": "string", "jsonPath": ".spec.state"},
+	}
+
+	require.Equal(t, columns, version["additionalPrinterColumns"])
+}
