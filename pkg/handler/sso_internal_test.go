@@ -318,7 +318,7 @@ func ssoCreate(t *testing.T, h *Handler, body *openapi.OrganizationSSOWrite) ope
 	return ssoRead(t, w)
 }
 
-// ssoRequireError asserts a status and the error code of a strictly decoded body.
+// ssoRequireError asserts a status and the error code of a body that decodes whole, so a second JSON value after the first fails.
 func ssoRequireError(t *testing.T, w *httptest.ResponseRecorder, status int, code coreopenapi.ErrorError) coreopenapi.Error {
 	t.Helper()
 
@@ -375,6 +375,17 @@ func TestSSOGet(t *testing.T) {
 		require.Equal(t, ssoGroupID(t, ssoUserGroup), out.Spec.DefaultGroupId)
 	})
 
+	t.Run("When the grant is on the organization only it returns the record", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoOrganizationACL(ssoOrganization), http.MethodGet, ssoOrganization, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, ssoString("con_1"), ssoRead(t, w).Spec.ConnectionId)
+	})
+
 	t.Run("When the caller holds only read it returns the record", func(t *testing.T) {
 		t.Parallel()
 
@@ -429,6 +440,45 @@ func TestSSOGet(t *testing.T) {
 	})
 }
 
+func TestSSOUnprovisionedOrganization(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		t.Run("When the organization is not provisioned "+method+" returns not found", func(t *testing.T) {
+			t.Parallel()
+
+			// A real API server rejects a namespaced request with an empty
+			// namespace, where the fake reports not found, so the handler must
+			// not send one.
+			h, _ := newSSOHandler(t, &interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*unikornv1.OrganizationSSO); ok && key.Namespace == "" {
+						return errSSOStoreUnavailable
+					}
+
+					return c.Get(ctx, key, obj, opts...)
+				},
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					if obj.GetNamespace() == "" {
+						return errSSOStoreUnavailable
+					}
+
+					return c.Delete(ctx, obj, opts...)
+				},
+			}, ssoObjects()...)
+
+			var body *openapi.OrganizationSSOWrite
+
+			if method == http.MethodPut {
+				body = ssoTrial("con_1")
+			}
+
+			w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), method, ssoUnprovisioned, body)
+			ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
+		})
+	}
+}
+
 func TestSSOWriteScope(t *testing.T) {
 	t.Parallel()
 
@@ -452,7 +502,7 @@ func TestSSOWriteScope(t *testing.T) {
 }
 
 // ssoRefusedWrites runs POST, PUT and DELETE as one caller and asserts that each
-// is refused with a strict 403 and leaves the store as it was.
+// is refused with a 403 whose whole body decodes as one error, and leaves the store as it was.
 func ssoRefusedWrites(t *testing.T, caller ssoCaller, acl *openapi.Acl) {
 	t.Helper()
 
@@ -509,6 +559,37 @@ func TestSSOWriteRefusals(t *testing.T) {
 
 		ssoRefusedWrites(t, ssoDirectUser, ssoFullACL())
 	})
+}
+
+func TestSSORefusedCallerKeepsItsDecision(t *testing.T) {
+	t.Parallel()
+
+	id := sso.ID(ssoOrganizationID(t, ssoOrganization))
+
+	operations := map[string]authz.Operation{
+		http.MethodPost:   authz.Create,
+		http.MethodPut:    authz.Update,
+		http.MethodDelete: authz.Delete,
+	}
+
+	for _, caller := range []ssoCaller{ssoDirectUser, ssoSystemAccount} {
+		for method, operation := range operations {
+			t.Run("When the guard refuses "+method+" the scope decision is recorded as allowed", func(t *testing.T) {
+				t.Parallel()
+
+				h, _ := newSSOHandler(t, nil, ssoObjects()...)
+				ssoCreate(t, h, ssoTrial("con_1"))
+
+				w, recorder := ssoCall(t, h, caller, ssoFullACL(), method, ssoOrganization, ssoTrial("con_2"))
+				ssoRequireError(t, w, http.StatusForbidden, coreopenapi.Forbidden)
+
+				decision := ssoPrimary(t, recorder)
+				require.Equal(t, operation, decision.Operation)
+				require.Equal(t, id, decision.ObjectID)
+				require.True(t, decision.Allowed)
+			})
+		}
+	}
 }
 
 func TestSSOAuditDecisions(t *testing.T) {
@@ -642,12 +723,12 @@ func TestSSOCreate(t *testing.T) {
 		t.Parallel()
 
 		h, store := newSSOHandler(t, &interceptor.Funcs{
-			Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				if _, ok := obj.(*unikornv1.OrganizationSSO); ok {
 					return errSSOStoreUnavailable
 				}
 
-				return nil
+				return c.Create(ctx, obj, opts...)
 			},
 		}, ssoObjects()...)
 
@@ -763,6 +844,72 @@ func TestSSOUpdate(t *testing.T) {
 		ssoRequireConnection(t, store, "con_2")
 	})
 
+	t.Run("When fields are absent from the request it removes them", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		first := ssoTrial("con_1")
+		first.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
+		first.Spec.VerifiedDomains = &[]string{"a.example.com"}
+		ssoCreate(t, h, first)
+
+		second := ssoTrial("con_2")
+		second.Spec.State = openapi.OrganizationSSOStateEnabled
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, second)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		out := ssoRead(t, w)
+		require.Equal(t, openapi.OrganizationSSOStateEnabled, out.Spec.State)
+		require.Equal(t, ssoString("con_2"), out.Spec.ConnectionId)
+		require.Nil(t, out.Spec.DefaultGroupId)
+		require.Nil(t, out.Spec.VerifiedDomains)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, unikornv1.OrganizationSSOState(openapi.OrganizationSSOStateEnabled), record.Spec.State)
+		require.Equal(t, ssoString("con_2"), record.Spec.ConnectionID)
+		require.Nil(t, record.Spec.DefaultGroupID)
+		require.Empty(t, record.Spec.VerifiedDomains)
+	})
+
+	t.Run("When the record changes between the read and the patch it returns a conflict", func(t *testing.T) {
+		t.Parallel()
+
+		raced := false
+
+		h, store := newSSOHandler(t, &interceptor.Funcs{
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if !raced {
+					raced = true
+
+					concurrent := &unikornv1.OrganizationSSO{}
+					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), concurrent); err != nil {
+						return err
+					}
+
+					concurrent.Spec.ConnectionName = ssoString("concurrent")
+
+					if err := c.Update(ctx, concurrent); err != nil {
+						return err
+					}
+				}
+
+				return c.Patch(ctx, obj, patch, opts...)
+			},
+		}, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_2"))
+		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, ssoString("concurrent"), record.Spec.ConnectionName)
+		require.Equal(t, ssoString("con_1"), record.Spec.ConnectionID)
+	})
+
 	t.Run("When the organization does not exist it returns not found", func(t *testing.T) {
 		t.Parallel()
 
@@ -776,12 +923,12 @@ func TestSSOUpdate(t *testing.T) {
 		t.Parallel()
 
 		h, store := newSSOHandler(t, &interceptor.Funcs{
-			Patch: func(_ context.Context, _ client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 				if _, ok := obj.(*unikornv1.OrganizationSSO); ok {
 					return errSSOStoreUnavailable
 				}
 
-				return nil
+				return c.Patch(ctx, obj, patch, opts...)
 			},
 		}, ssoObjects()...)
 		ssoCreate(t, h, ssoTrial("con_1"))
@@ -824,12 +971,12 @@ func TestSSODelete(t *testing.T) {
 		t.Parallel()
 
 		h, store := newSSOHandler(t, &interceptor.Funcs{
-			Delete: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 				if _, ok := obj.(*unikornv1.OrganizationSSO); ok {
 					return errSSOStoreUnavailable
 				}
 
-				return nil
+				return c.Delete(ctx, obj, opts...)
 			},
 		}, ssoObjects()...)
 		ssoCreate(t, h, ssoTrial("con_1"))
