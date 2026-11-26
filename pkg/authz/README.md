@@ -40,10 +40,10 @@ allowed preconditions. One record per request, whatever the outcome, is what an 
   still says what was attempted, with no scope, because none was checked.
 - **Checked**: the request's own check ran, allowed or refused.
 
-The first statement of what the request is, a declaration or its own check, names the target.
-Later checks of it, such as the same check run again on a conflict retry, add only the scope and
-the outcome, and fill fields the declaration left empty: a create's check names no object, and must
-not erase one that was declared. A later check naming a different endpoint or action does not
+The first statement of what the request is, a declaration or its own check, names the target. Later
+checks of it, such as the same check run again on a conflict retry, add only the scope and the
+outcome, and fill fields the declaration left empty: a create's check usually names no object, and
+must not erase one that was declared. A later check naming a different endpoint or action does not
 relabel the request; it is reported through `Defects()`, because the handler declared one thing and
 checked another.
 

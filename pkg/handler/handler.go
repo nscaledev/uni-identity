@@ -39,6 +39,7 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/handler/quotas"
 	"github.com/unikorn-cloud/identity/pkg/handler/roles"
 	"github.com/unikorn-cloud/identity/pkg/handler/serviceaccounts"
+	"github.com/unikorn-cloud/identity/pkg/handler/sso"
 	"github.com/unikorn-cloud/identity/pkg/handler/users"
 	"github.com/unikorn-cloud/identity/pkg/ids"
 	"github.com/unikorn-cloud/identity/pkg/jose"
@@ -110,7 +111,8 @@ func (h *Handler) setCacheable(w http.ResponseWriter) {
 // primary describes the operation a request is, as opposed to a check it has to
 // pass first, so the audit middleware can tell which decision describes the
 // request.  A create names no object, because the resource does not exist at
-// the point it is authorized.
+// the point it is authorized, unless its name is deterministic, as for
+// OrganizationSSO.
 func primary(endpoint string, operation authz.Operation, object uuid.UUID) authz.Target {
 	return authz.Target{
 		Endpoint:  endpoint,
@@ -1052,4 +1054,104 @@ func (h *Handler) PutApiV1OrganizationsOrganizationIDQuotas(w http.ResponseWrite
 
 	h.setUncacheable(w)
 	util.WriteJSONResponse(w, r, http.StatusOK, result)
+}
+
+func (h *Handler) ssoClient() *sso.Client {
+	return sso.New(h.client, h.namespace)
+}
+
+// The SSO scope is its own endpoint: scope matching is exact, so an
+// identity:organizations grant never reaches it.
+const ssoEndpoint = "identity:organizations/sso"
+
+// writeSSO reads the request body, runs the write and replies with its result.
+// The caller has already passed the scope check and the caller guard.
+func (h *Handler) writeSSO(w http.ResponseWriter, r *http.Request, organizationID ids.OrganizationID, status int, write func(context.Context, ids.OrganizationID, *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, error)) {
+	request := &openapi.OrganizationSSOWrite{}
+
+	if err := util.ReadJSONBody(r, request); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	result, err := write(r.Context(), organizationID, request)
+	if err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	h.setUncacheable(w)
+	util.WriteJSONResponse(w, r, status, result)
+}
+
+func (h *Handler) GetApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+	if err := rbac.AllowOrganizationScopeID(r.Context(), ssoEndpoint, openapi.Read, organizationID); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	if err := sso.AllowCaller(r.Context(), false); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	result, err := h.ssoClient().Get(r.Context(), organizationID)
+	if err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	h.setUncacheable(w)
+	util.WriteJSONResponse(w, r, http.StatusOK, result)
+}
+
+func (h *Handler) PostApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+	// The record's name derives from the organization, so even the create
+	// decision names the object, and every audit record of one organization's
+	// SSO configuration carries one resource ID.
+	if err := rbac.AllowOrganizationScopeOn(r.Context(), primary(ssoEndpoint, authz.Create, sso.ID(organizationID)), organizationID); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	if err := sso.AllowCaller(r.Context(), true); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	h.writeSSO(w, r, organizationID, http.StatusCreated, h.ssoClient().Create)
+}
+
+func (h *Handler) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+	if err := rbac.AllowOrganizationScopeOn(r.Context(), primary(ssoEndpoint, authz.Update, sso.ID(organizationID)), organizationID); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	if err := sso.AllowCaller(r.Context(), true); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	h.writeSSO(w, r, organizationID, http.StatusOK, h.ssoClient().Update)
+}
+
+func (h *Handler) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+	if err := rbac.AllowOrganizationScopeOn(r.Context(), primary(ssoEndpoint, authz.Delete, sso.ID(organizationID)), organizationID); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	if err := sso.AllowCaller(r.Context(), true); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	if err := h.ssoClient().Delete(r.Context(), organizationID); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	h.setUncacheable(w)
+	w.WriteHeader(http.StatusOK)
 }

@@ -87,6 +87,14 @@ const (
 	Microsoft Oauth2ProviderType = "microsoft"
 )
 
+// Defines values for OrganizationSSOState.
+const (
+	OrganizationSSOStateEnabled  OrganizationSSOState = "enabled"
+	OrganizationSSOStateEnforced OrganizationSSOState = "enforced"
+	OrganizationSSOStateNone     OrganizationSSOState = "none"
+	OrganizationSSOStateTrial    OrganizationSSOState = "trial"
+)
+
 // Defines values for OrganizationType.
 const (
 	Adhoc  OrganizationType = "adhoc"
@@ -502,6 +510,45 @@ type OrganizationRead struct {
 
 	// Spec An organization.
 	Spec OrganizationSpec `json:"spec"`
+}
+
+// OrganizationSSORead An SSO configuration read object.
+type OrganizationSSORead struct {
+	// Metadata Metadata required by organization scoped resource reads.
+	Metadata externalRef0.OrganizationScopedResourceReadMetadata `json:"metadata"`
+
+	// Spec The SSO configuration of an organization.
+	Spec OrganizationSSOSpec `json:"spec"`
+}
+
+// OrganizationSSOSpec The SSO configuration of an organization.
+type OrganizationSSOSpec struct {
+	// ConnectionId The Auth0 connection ID.  The state trial, enabled or enforced requires it.
+	ConnectionId *string `json:"connectionId,omitempty"`
+
+	// ConnectionName The Auth0 connection name, stored as data.
+	ConnectionName *string `json:"connectionName,omitempty"`
+
+	// DefaultGroupId A group ID.
+	DefaultGroupId *GroupId `json:"defaultGroupId,omitempty"`
+
+	// State The SSO state of an organization.
+	State OrganizationSSOState `json:"state"`
+
+	// VerifiedDomains The verified domains of the Auth0 connection, stored as Auth0 reports them.
+	VerifiedDomains *[]string `json:"verifiedDomains,omitempty"`
+}
+
+// OrganizationSSOState The SSO state of an organization.
+type OrganizationSSOState string
+
+// OrganizationSSOWrite An SSO configuration create or update object.
+type OrganizationSSOWrite struct {
+	// Metadata Metadata required for all API resource reads and writes.
+	Metadata *externalRef0.ResourceWriteMetadata `json:"metadata,omitempty"`
+
+	// Spec The SSO configuration of an organization.
+	Spec OrganizationSSOSpec `json:"spec"`
 }
 
 // OrganizationSpec An organization.
@@ -1030,6 +1077,9 @@ type OpenidConfigurationResponse = OpenidConfiguration
 // OrganizationResponse An organization when read.
 type OrganizationResponse = OrganizationRead
 
+// OrganizationSSOResponse An SSO configuration read object.
+type OrganizationSSOResponse = OrganizationSSORead
+
 // OrganizationsResponse A list of organizations.
 type OrganizationsResponse = Organizations
 
@@ -1083,6 +1133,9 @@ type CreateProjectRequest = ProjectWrite
 
 // Oauth2ProviderRequest An OAuth 2.0 provider when created or updated.
 type Oauth2ProviderRequest = Oauth2ProviderWrite
+
+// OrganizationSSORequest An SSO configuration create or update object.
+type OrganizationSSORequest = OrganizationSSOWrite
 
 // QuotasRequest A list of quotas.
 type QuotasRequest = QuotasWrite
@@ -1156,6 +1209,12 @@ type PostApiV1OrganizationsOrganizationIDServiceaccountsJSONRequestBody = Servic
 
 // PutApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDJSONRequestBody defines body for PutApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountID for application/json ContentType.
 type PutApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDJSONRequestBody = ServiceAccountWrite
+
+// PostApiV1OrganizationsOrganizationIDSsoJSONRequestBody defines body for PostApiV1OrganizationsOrganizationIDSso for application/json ContentType.
+type PostApiV1OrganizationsOrganizationIDSsoJSONRequestBody = OrganizationSSOWrite
+
+// PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody defines body for PutApiV1OrganizationsOrganizationIDSso for application/json ContentType.
+type PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody = OrganizationSSOWrite
 
 // PostApiV1OrganizationsOrganizationIDUsersJSONRequestBody defines body for PostApiV1OrganizationsOrganizationIDUsers for application/json ContentType.
 type PostApiV1OrganizationsOrganizationIDUsersJSONRequestBody = UserWrite

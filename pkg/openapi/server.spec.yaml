@@ -1072,6 +1072,97 @@ paths:
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/conflictResponse'
         '500':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
+  /api/v1/organizations/{organizationID}/sso:
+    description: |-
+      The SSO configuration of an organization.  An organization has at most
+      one.  These routes serve the organization service only: writes must come
+      from a system account that impersonates the requesting user.
+    parameters:
+    - $ref: '#/components/parameters/organizationIDParameter'
+    get:
+      x-hidden: true
+      description: |-
+        Gets the SSO configuration of the organization.  404 means that SSO is
+        not configured for the organization.
+      security:
+      - oauth2Authentication: []
+      responses:
+        '200':
+          $ref: '#/components/responses/organizationSSOResponse'
+        '401':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
+        '403':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
+        '404':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '500':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
+    post:
+      x-hidden: true
+      description: |-
+        Creates the SSO configuration of the organization.  409 when one exists
+        or when the organization is not provisioned.
+      security:
+      - oauth2Authentication: []
+      requestBody:
+        $ref: '#/components/requestBodies/organizationSSORequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/organizationSSOResponse'
+        '400':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/badRequestResponse'
+        '401':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
+        '403':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
+        '404':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '409':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/conflictResponse'
+        '500':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
+    put:
+      x-hidden: true
+      description: |-
+        Replaces the SSO configuration of the organization.  A field absent from
+        the request is absent from the record.  409 when the record changed
+        between the read and the write of this request.
+      security:
+      - oauth2Authentication: []
+      requestBody:
+        $ref: '#/components/requestBodies/organizationSSORequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/organizationSSOResponse'
+        '400':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/badRequestResponse'
+        '401':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
+        '403':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
+        '404':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '409':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/conflictResponse'
+        '500':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
+    delete:
+      x-hidden: true
+      description: |-
+        Deletes the SSO configuration of the organization, in every state.
+      security:
+      - oauth2Authentication: []
+      responses:
+        '200':
+          description: The SSO configuration is deleted.
+        '401':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
+        '403':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
+        '404':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '500':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
   /api/v1/organizations/{organizationID}/projects/{projectID}/allocations:
     description: |-
       Management of allocations.  Allocations form slices of quotas and in total never
@@ -2409,6 +2500,56 @@ components:
       properties:
         quotas:
           $ref: '#/components/schemas/quotaWriteList'
+    organizationSSOState:
+      description: The SSO state of an organization.
+      type: string
+      enum:
+      - none
+      - trial
+      - enabled
+      - enforced
+    organizationSSOSpec:
+      description: The SSO configuration of an organization.
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          $ref: '#/components/schemas/organizationSSOState'
+        connectionId:
+          description: The Auth0 connection ID.  The state trial, enabled or enforced requires it.
+          type: string
+        connectionName:
+          description: The Auth0 connection name, stored as data.
+          type: string
+        defaultGroupId:
+          $ref: '#/components/schemas/groupId'
+        verifiedDomains:
+          description: The verified domains of the Auth0 connection, stored as Auth0 reports them.
+          type: array
+          items:
+            type: string
+    organizationSSORead:
+      description: An SSO configuration read object.
+      type: object
+      required:
+      - metadata
+      - spec
+      properties:
+        metadata:
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/schemas/organizationScopedResourceReadMetadata'
+        spec:
+          $ref: '#/components/schemas/organizationSSOSpec'
+    organizationSSOWrite:
+      description: An SSO configuration create or update object.
+      type: object
+      required:
+      - spec
+      properties:
+        metadata:
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/schemas/resourceWriteMetadata'
+        spec:
+          $ref: '#/components/schemas/organizationSSOSpec'
     resourceAllocation:
       description: A single quota but taking into account dynamic allocation.
       type: object
@@ -2660,6 +2801,21 @@ components:
               quantity: 2
             - kind: servers
               quantity: 10
+    organizationSSORequest:
+      description: The SSO configuration of an organization.
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/organizationSSOWrite'
+          example:
+            spec:
+              state: trial
+              connectionId: con_0aB1cD2eF3gH4iJ5
+              connectionName: acme-sso
+              defaultGroupId: 0aaba80d-67ef-4799-b6d9-59f37e2ce2ad
+              verifiedDomains:
+              - acme.com
     allocationRequest:
       description: Creates a resource allocation.
       required: true
@@ -3100,6 +3256,12 @@ components:
               description: All cluster types e.g. Kubernetes, compute, etc.
               default: 5
               format: decimal
+    organizationSSOResponse:
+      description: The SSO configuration of an organization.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/organizationSSORead'
     allocationResponse:
       description: An allocation.
       content:

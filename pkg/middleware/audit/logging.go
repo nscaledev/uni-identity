@@ -72,11 +72,12 @@ func resourceType(endpoint string) string {
 
 // described recovers what the response says about the resource.
 //
-// The identifier is the one fact a decision cannot supply, because a create is
-// authorized before the resource exists.  The name is not available to a
-// decision either: handlers authorize on an identifier and the resource is only
-// read later, inside the client.  Operations that return no body, notably
-// deletes, yield neither.
+// The identifier is the one fact a decision usually cannot supply, because a
+// create is authorized before the resource exists.  A create of a resource with
+// a deterministic name, such as OrganizationSSO, names it in the decision.  The
+// name is not available to a decision either: handlers authorize on an
+// identifier and the resource is only read later, inside the client.
+// Operations that return no body, notably deletes, yield neither.
 func described(capture *middleware.Capture) (string, string) {
 	if capture == nil || capture.Body() == nil {
 		return "", ""
