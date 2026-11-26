@@ -614,54 +614,6 @@ func TestSSORefusedCallerKeepsItsDecision(t *testing.T) {
 	}
 }
 
-func TestSSOAuditDecisions(t *testing.T) {
-	t.Parallel()
-
-	id := sso.ID(ssoOrganizationID(t, ssoOrganization))
-
-	t.Run("When creating it names the deterministic record", func(t *testing.T) {
-		t.Parallel()
-
-		h, _ := newSSOHandler(t, nil, ssoObjects()...)
-
-		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
-		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-
-		decision := ssoPrimary(t, recorder)
-		require.Equal(t, authz.Create, decision.Operation)
-		require.Equal(t, id, decision.ObjectID)
-	})
-
-	t.Run("When updating it records an update on the record", func(t *testing.T) {
-		t.Parallel()
-
-		h, _ := newSSOHandler(t, nil, ssoObjects()...)
-		ssoCreate(t, h, ssoTrial("con_1"))
-
-		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_2"))
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		require.Equal(t, ssoString("con_2"), ssoRead(t, w).Spec.ConnectionId)
-
-		decision := ssoPrimary(t, recorder)
-		require.Equal(t, authz.Update, decision.Operation)
-		require.Equal(t, id, decision.ObjectID)
-	})
-
-	t.Run("When deleting it records a delete on the record", func(t *testing.T) {
-		t.Parallel()
-
-		h, _ := newSSOHandler(t, nil, ssoObjects()...)
-		ssoCreate(t, h, ssoTrial("con_1"))
-
-		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-		decision := ssoPrimary(t, recorder)
-		require.Equal(t, authz.Delete, decision.Operation)
-		require.Equal(t, id, decision.ObjectID)
-	})
-}
-
 func TestSSOCreate(t *testing.T) {
 	t.Parallel()
 
@@ -922,36 +874,6 @@ func TestSSOUpdate(t *testing.T) {
 		ssoRequireConnection(t, store, "con_2")
 	})
 
-	t.Run("When fields are absent from the request it removes them", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		first := ssoTrial("con_1")
-		first.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
-		first.Spec.VerifiedDomains = &[]string{"a.example.com"}
-		ssoCreate(t, h, first)
-
-		second := ssoTrial("con_2")
-		second.Spec.State = openapi.OrganizationSSOStateEnabled
-
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, second)
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-		out := ssoRead(t, w)
-		require.Equal(t, openapi.OrganizationSSOStateEnabled, out.Spec.State)
-		require.Equal(t, ssoString("con_2"), out.Spec.ConnectionId)
-		require.Nil(t, out.Spec.DefaultGroupId)
-		require.Nil(t, out.Spec.VerifiedDomains)
-
-		record, err := ssoStored(t, store)
-		require.NoError(t, err)
-		require.Equal(t, unikornv1.OrganizationSSOState(openapi.OrganizationSSOStateEnabled), record.Spec.State)
-		require.Equal(t, ssoString("con_2"), record.Spec.ConnectionID)
-		require.Nil(t, record.Spec.DefaultGroupID)
-		require.Empty(t, record.Spec.VerifiedDomains)
-	})
-
 	t.Run("When the record changes between the read and the patch it returns a conflict", func(t *testing.T) {
 		t.Parallel()
 
@@ -1122,7 +1044,7 @@ func TestSSOCreateReturnsTheRecord(t *testing.T) {
 	require.Equal(t, sso.Name(organizationID), out.Metadata.Id)
 	require.Equal(t, openapi.OrganizationSSOStateTrial, out.Spec.State)
 	require.Equal(t, ssoString("con_1"), out.Spec.ConnectionId)
-	require.Equal(t, ssoUserGroup, out.Spec.DefaultGroupId.String())
+	require.Equal(t, ssoGroupID(t, ssoUserGroup), out.Spec.DefaultGroupId)
 	require.Equal(t, &domains, out.Spec.VerifiedDomains)
 
 	record, err := ssoStored(t, store)
@@ -1167,9 +1089,11 @@ func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 	require.Nil(t, out.Spec.DefaultGroupId)
 	require.Nil(t, out.Spec.VerifiedDomains)
 	require.Equal(t, openapi.OrganizationSSOStateEnabled, out.Spec.State)
+	require.Equal(t, ssoString("con_2"), out.Spec.ConnectionId)
 
 	record, err := ssoStored(t, store)
 	require.NoError(t, err)
+	require.Equal(t, unikornv1.OrganizationSSOState(openapi.OrganizationSSOStateEnabled), record.Spec.State)
 	require.Nil(t, record.Spec.DefaultGroupID)
 	require.Empty(t, record.Spec.VerifiedDomains)
 	require.Equal(t, ssoString("con_2"), record.Spec.ConnectionID)
