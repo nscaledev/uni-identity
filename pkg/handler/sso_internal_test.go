@@ -383,9 +383,10 @@ func TestSSOGet(t *testing.T) {
 			},
 		})
 
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Equal(t, "no-cache", w.Header().Get("Cache-Control"))
+		require.Empty(t, authz.Primaries(recorder.Decisions()))
 
 		out := ssoRead(t, w)
 		require.Equal(t, sso.Name(ssoOrganizationID(t, ssoOrganization)), out.Metadata.Id)
@@ -765,9 +766,10 @@ func TestSSOCreate(t *testing.T) {
 		h, store := newSSOHandler(t, nil, ssoObjects()...)
 		ssoCreate(t, h, ssoTrial("con_1"))
 
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_2"))
+		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_2"))
 		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
 		ssoRequireConnection(t, store, "con_1")
+		require.Equal(t, sso.ID(ssoOrganizationID(t, ssoOrganization)), ssoPrimary(t, recorder).ObjectID)
 	})
 
 	t.Run("When the store refuses the create it returns a server error and stores nothing", func(t *testing.T) {
@@ -1053,14 +1055,19 @@ func TestSSODelete(t *testing.T) {
 		h, store := newSSOHandler(t, nil, ssoObjects()...)
 		ssoCreate(t, h, ssoTrial("con_1"))
 
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
+		id := sso.ID(ssoOrganizationID(t, ssoOrganization))
+
+		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
 		require.Equal(t, http.StatusOK, w.Code)
 		require.Equal(t, "no-cache", w.Header().Get("Cache-Control"))
 		require.Empty(t, w.Body.Bytes())
 		ssoRequireNoRecord(t, store)
+		require.Equal(t, authz.Delete, ssoPrimary(t, recorder).Operation)
+		require.Equal(t, id, ssoPrimary(t, recorder).ObjectID)
 
-		w, _ = ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
+		w, recorder = ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
 		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
+		require.Equal(t, id, ssoPrimary(t, recorder).ObjectID)
 	})
 
 	t.Run("When the organization does not exist it returns not found", func(t *testing.T) {
@@ -1089,5 +1096,214 @@ func TestSSODelete(t *testing.T) {
 		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
 		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
 		ssoRequireConnection(t, store, "con_1")
+	})
+}
+
+func TestSSOCreateReturnsTheRecord(t *testing.T) {
+	t.Parallel()
+
+	h, store := newSSOHandler(t, nil, ssoObjects()...)
+	organizationID := ssoOrganizationID(t, ssoOrganization)
+	domains := []string{"B.example.com", "a.example.com", "B.example.com"}
+
+	w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, &openapi.OrganizationSSOWrite{
+		Metadata: &coreopenapi.ResourceWriteMetadata{Name: "acme-name"},
+		Spec: openapi.OrganizationSSOSpec{
+			State:           openapi.OrganizationSSOStateTrial,
+			ConnectionId:    ssoString("con_1"),
+			ConnectionName:  ssoString("acme-sso"),
+			DefaultGroupId:  ssoGroupID(t, ssoUserGroup),
+			VerifiedDomains: &domains,
+		},
+	})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+	out := ssoRead(t, w)
+	require.Equal(t, sso.Name(organizationID), out.Metadata.Id)
+	require.Equal(t, openapi.OrganizationSSOStateTrial, out.Spec.State)
+	require.Equal(t, ssoString("con_1"), out.Spec.ConnectionId)
+	require.Equal(t, ssoUserGroup, out.Spec.DefaultGroupId.String())
+	require.Equal(t, &domains, out.Spec.VerifiedDomains)
+
+	record, err := ssoStored(t, store)
+	require.NoError(t, err)
+	require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
+	require.Equal(t, "sso", record.Labels[constants.NameLabel])
+	require.Equal(t, "org-service", record.Annotations[constants.CreatorAnnotation])
+	require.Equal(t, "alice@example.com", record.Annotations[constants.CreatorPrincipalAnnotation])
+
+	decision := ssoPrimary(t, recorder)
+	require.Equal(t, ssoEndpointName, decision.Endpoint)
+	require.Equal(t, authz.Create, decision.Operation)
+	require.Equal(t, sso.ID(organizationID), decision.ObjectID)
+	require.NotEqual(t, ssoOrganization, decision.ObjectID.String())
+	require.True(t, decision.Allowed)
+}
+
+func TestSSOUpdateReplacesTheSpec(t *testing.T) {
+	t.Parallel()
+
+	h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+	first := ssoTrial("con_1")
+	first.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
+	first.Spec.VerifiedDomains = &[]string{"a.example.com"}
+	ssoCreate(t, h, first)
+
+	recorder := &authz.Recorder{}
+	ctx := authz.NewContext(rbac.NewContext(t.Context(), ssoFullACL()), recorder)
+	ctx = authorization.NewContext(ctx, &authorization.Info{SystemAccount: true, Userinfo: &openapi.Userinfo{Sub: "org-service-replica"}})
+	ctx = principal.NewContext(ctx, &principal.Principal{Type: openapi.User, Actor: "bob@example.com"})
+	ctx = principal.NewImpersonateContext(ctx)
+
+	second := ssoTrial("con_2")
+	second.Spec.State = openapi.OrganizationSSOStateEnabled
+
+	w, r := ssoRequest(ctx, t, http.MethodPut, second)
+	h.PutApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	out := ssoRead(t, w)
+	require.Nil(t, out.Spec.DefaultGroupId)
+	require.Nil(t, out.Spec.VerifiedDomains)
+	require.Equal(t, openapi.OrganizationSSOStateEnabled, out.Spec.State)
+
+	record, err := ssoStored(t, store)
+	require.NoError(t, err)
+	require.Nil(t, record.Spec.DefaultGroupID)
+	require.Empty(t, record.Spec.VerifiedDomains)
+	require.Equal(t, ssoString("con_2"), record.Spec.ConnectionID)
+	require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
+	require.Equal(t, "sso", record.Labels[constants.NameLabel])
+	require.Equal(t, "org-service", record.Annotations[constants.CreatorAnnotation])
+	require.Equal(t, "alice@example.com", record.Annotations[constants.CreatorPrincipalAnnotation])
+	require.Equal(t, "org-service-replica", record.Annotations[constants.ModifierAnnotation])
+
+	decision := ssoPrimary(t, recorder)
+	require.Equal(t, authz.Update, decision.Operation)
+	require.Equal(t, sso.ID(ssoOrganizationID(t, ssoOrganization)), decision.ObjectID)
+}
+
+func TestSSOValidation(t *testing.T) {
+	t.Parallel()
+
+	withState := func(state openapi.OrganizationSSOState, connection, group *string) *openapi.OrganizationSSOWrite {
+		body := &openapi.OrganizationSSOWrite{Spec: openapi.OrganizationSSOSpec{State: state, ConnectionId: connection}}
+
+		if group != nil {
+			body.Spec.DefaultGroupId = ssoGroupID(t, *group)
+		}
+
+		return body
+	}
+
+	tests := []struct {
+		name     string
+		body     *openapi.OrganizationSSOWrite
+		status   int
+		contains []string
+	}{
+		{"trial without a connection", withState(openapi.OrganizationSSOStateTrial, nil, nil), http.StatusBadRequest, nil},
+		{"enabled with an empty connection", withState(openapi.OrganizationSSOStateEnabled, ssoString(""), nil), http.StatusBadRequest, nil},
+		{"enforced with an empty connection", withState(openapi.OrganizationSSOStateEnforced, ssoString(""), nil), http.StatusBadRequest, nil},
+		{"enforced with a connection", withState(openapi.OrganizationSSOStateEnforced, ssoString("con_1"), nil), http.StatusCreated, nil},
+		{"none without a connection", withState(openapi.OrganizationSSOStateNone, nil, nil), http.StatusCreated, nil},
+		{"missing default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoMissingGroup)), http.StatusBadRequest, nil},
+		{"administrator default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoAdministratorGroup)), http.StatusBadRequest, []string{"administrator", "identity:users"}},
+		{"dangling default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoDanglingGroup)), http.StatusBadRequest, []string{ssoMissingRole}},
+		{"user default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoUserGroup)), http.StatusCreated, nil},
+	}
+
+	for _, test := range tests {
+		t.Run("When "+test.name, func(t *testing.T) {
+			t.Parallel()
+
+			h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+			w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, test.body)
+
+			if test.status == http.StatusCreated {
+				require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+				return
+			}
+
+			out := ssoRequireError(t, w, test.status, coreopenapi.InvalidRequest)
+			for _, fragment := range test.contains {
+				require.Contains(t, out.ErrorDescription, fragment)
+			}
+
+			ssoRequireNoRecord(t, store)
+		})
+	}
+}
+
+func TestSSOUpdateValidatesTheFullSpec(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When the connection is emptied the record keeps its connection", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial(""))
+		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		ssoRequireConnection(t, store, "con_1")
+	})
+
+	t.Run("When the stored default group is gone the update is refused", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
+		ssoCreate(t, h, body)
+
+		require.NoError(t, store.Delete(t.Context(), ssoGroup(ssoUserGroup)))
+
+		update := ssoTrial("con_1")
+		update.Spec.State = openapi.OrganizationSSOStateEnabled
+		update.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, update)
+		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, unikornv1.OrganizationSSOState(openapi.OrganizationSSOStateTrial), record.Spec.State)
+	})
+}
+
+func TestSSOScopeCheckRunsBeforeLookup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When the grant covers one organization only an unknown organization is forbidden", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+		acl := ssoOrganizationACL(ssoOrganization)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, acl, http.MethodGet, ssoUnknownOrganization, nil)
+		ssoRequireError(t, w, http.StatusForbidden, coreopenapi.Forbidden)
+
+		w, _ = ssoCall(t, h, ssoImpersonated, acl, http.MethodPost, ssoUnknownOrganization, ssoTrial("con_1"))
+		ssoRequireError(t, w, http.StatusForbidden, coreopenapi.Forbidden)
+
+		w, _ = ssoCall(t, h, ssoImpersonated, acl, http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
+	})
+
+	t.Run("When the grant is global an unknown organization is not found", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoUnknownOrganization, nil)
+		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
+
+		w, _ = ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoUnknownOrganization, ssoTrial("con_1"))
+		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
 	})
 }
