@@ -78,6 +78,12 @@ func TestValidateDefaultGroupRoles(t *testing.T) {
 			}),
 		},
 		{
+			name: "write on an endpoint outside the identity namespace",
+			role: newRole("lookalike", unikornv1.RoleScopes{
+				Organization: []unikornv1.RoleScope{{Name: "identityx:foo", Operations: []unikornv1.Operation{unikornv1.Create}}},
+			}),
+		},
+		{
 			name: "read only role named administrator",
 			role: newRole("administrator", unikornv1.RoleScopes{
 				Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: readOnly}},

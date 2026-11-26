@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -258,6 +259,26 @@ func ssoCall(t *testing.T, h *Handler, caller ssoCaller, acl *openapi.Acl, metho
 	}
 
 	return w, recorder
+}
+
+// ssoCallRaw sends a POST or PUT with a raw body as the organization service.
+func ssoCallRaw(t *testing.T, h *Handler, method, raw string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	ctx, _ := ssoContext(t, ssoImpersonated, ssoFullACL())
+	r := httptest.NewRequestWithContext(ctx, method, "/api/v1/organizations/"+ssoOrganization+"/sso", bytes.NewBufferString(raw))
+	r.Header.Set("Content-Type", "application/json")
+
+	w := httptest.NewRecorder()
+	organizationID := ssoOrganizationID(t, ssoOrganization)
+
+	if method == http.MethodPost {
+		h.PostApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
+	} else {
+		h.PutApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
+	}
+
+	return w
 }
 
 func ssoRead(t *testing.T, w *httptest.ResponseRecorder) openapi.OrganizationSSORead {
@@ -708,6 +729,36 @@ func TestSSOCreate(t *testing.T) {
 		ssoRequireNoRecord(t, store)
 	})
 
+	t.Run("When verified domains are an empty list it returns the empty list", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.VerifiedDomains = &[]string{}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+		out := ssoRead(t, w)
+		require.NotNil(t, out.Spec.VerifiedDomains)
+		require.Empty(t, *out.Spec.VerifiedDomains)
+	})
+
+	t.Run("When the state needs a connection the message names the state", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, &openapi.OrganizationSSOWrite{
+			Spec: openapi.OrganizationSSOSpec{State: openapi.OrganizationSSOStateTrial},
+		})
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+
+		// The format "connectionId is required when the state is %s" with the state trial.
+		require.Equal(t, "connectionId is required when the state is trial", out.ErrorDescription)
+	})
+
 	t.Run("When the record exists it returns a conflict and changes nothing", func(t *testing.T) {
 		t.Parallel()
 
@@ -735,6 +786,31 @@ func TestSSOCreate(t *testing.T) {
 		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
 		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
 		ssoRequireNoRecord(t, store)
+	})
+}
+
+func TestSSOMalformedBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When POST carries an unreadable body it returns invalid request and stores nothing", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		w := ssoCallRaw(t, h, http.MethodPost, "{")
+		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When PUT carries an unreadable body it returns invalid request and keeps the record", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w := ssoCallRaw(t, h, http.MethodPut, "{")
+		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		ssoRequireConnection(t, store, "con_1")
 	})
 }
 
@@ -908,6 +984,35 @@ func TestSSOUpdate(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, ssoString("concurrent"), record.Spec.ConnectionName)
 		require.Equal(t, ssoString("con_1"), record.Spec.ConnectionID)
+	})
+
+	t.Run("When the stored record carries a creation time it keeps it", func(t *testing.T) {
+		t.Parallel()
+
+		created := metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), &unikornv1.OrganizationSSO{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:         ssoOrganizationNamespace,
+				Name:              sso.Name(ssoOrganizationID(t, ssoOrganization)),
+				CreationTimestamp: created,
+				Labels: map[string]string{
+					constants.NameLabel:         "sso",
+					constants.OrganizationLabel: ssoOrganization,
+				},
+			},
+			Spec: unikornv1.OrganizationSSOSpec{
+				State:        unikornv1.OrganizationSSOState(openapi.OrganizationSSOStateTrial),
+				ConnectionID: ssoString("con_1"),
+			},
+		})...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_2"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		out := ssoRead(t, w)
+		require.Equal(t, ssoString("con_2"), out.Spec.ConnectionId)
+		require.True(t, created.Time.Equal(out.Metadata.CreationTime), "creation time %s", out.Metadata.CreationTime)
 	})
 
 	t.Run("When the organization does not exist it returns not found", func(t *testing.T) {
