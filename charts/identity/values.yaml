@@ -420,8 +420,9 @@ roles:
         identity:allocations: [create,read,update,delete]
         region:networks:v2/references: [create,read,update,delete]
   # An administrator can do anything within an organization, except configure
-  # its upstream identity providers: provider writes would let an organization
-  # lock its own users out of login, so they stay with the platform operator.
+  # its upstream identity providers or its SSO configuration: provider writes
+  # would let an organization lock its own users out of login, so they stay
+  # with the platform operator, and SSO writes pass only through org-service.
   administrator:
     description: Organization administrator
     scopes:
