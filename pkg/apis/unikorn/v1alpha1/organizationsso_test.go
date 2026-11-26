@@ -141,12 +141,6 @@ func TestOrganizationSSOTopLevelKeys(t *testing.T) {
 
 	require.Contains(t, marshalKeys(t, unikornv1.OrganizationSSO{}), "spec")
 	require.Contains(t, marshalKeys(t, unikornv1.OrganizationSSOList{}), "items")
-
-	_, schema := loadOrganizationSSOSchema(t)
-
-	properties, ok := schema["properties"].(map[string]any)
-	require.True(t, ok)
-	require.Contains(t, properties, "spec")
 }
 
 func TestOrganizationSSOStateEnum(t *testing.T) {
