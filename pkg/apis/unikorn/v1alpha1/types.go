@@ -414,6 +414,63 @@ type OrganizationUserSpec struct {
 type OrganizationUserStatus struct {
 }
 
+// OrganizationSSOState is the SSO state of an organization.
+// +kubebuilder:validation:Enum=none;trial;enabled;enforced
+type OrganizationSSOState string
+
+const (
+	// OrganizationSSOStateNone means the organization uses no SSO connection.
+	OrganizationSSOStateNone OrganizationSSOState = "none"
+	// OrganizationSSOStateTrial means the SSO connection is on trial.
+	OrganizationSSOStateTrial OrganizationSSOState = "trial"
+	// OrganizationSSOStateEnabled means members can log in through the SSO connection.
+	OrganizationSSOStateEnabled OrganizationSSOState = "enabled"
+	// OrganizationSSOStateEnforced means members must log in through the SSO connection.
+	OrganizationSSOStateEnforced OrganizationSSOState = "enforced"
+)
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+type OrganizationSSOList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []OrganizationSSO `json:"items"`
+}
+
+// OrganizationSSO records the SSO configuration of an organization.  An
+// organization has at most one, because its name derives from the organization
+// ID.  uni-auth0 reads this kind directly, so its spec is a contract with it.
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:printcolumn:name="state",type="string",JSONPath=".spec.state"
+// +kubebuilder:resource:scope=Namespaced,categories=unikorn
+// +kubebuilder:subresource:status
+type OrganizationSSO struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              OrganizationSSOSpec   `json:"spec"`
+	Status            OrganizationSSOStatus `json:"status,omitempty"`
+}
+
+type OrganizationSSOSpec struct {
+	// Tags are arbitrary user data.
+	Tags unikornv1core.TagList `json:"tags,omitempty"`
+	// ConnectionID is the Auth0 connection ID.  The state trial, enabled or
+	// enforced requires it.
+	ConnectionID *string `json:"connectionID,omitempty"`
+	// ConnectionName is the Auth0 connection name, stored as data.
+	ConnectionName *string `json:"connectionName,omitempty"`
+	// State is the SSO state of the organization.
+	State OrganizationSSOState `json:"state"`
+	// DefaultGroupID is the group that an SSO joiner is added to.  Absent
+	// means the joiner gets no access.
+	DefaultGroupID *string `json:"defaultGroupID,omitempty"`
+	// VerifiedDomains are the verified domains of the Auth0 connection,
+	// stored as Auth0 reports them: not lower-cased, de-duplicated or sorted.
+	VerifiedDomains []string `json:"verifiedDomains,omitempty"`
+}
+
+type OrganizationSSOStatus struct {
+}
+
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 type ServiceAccountList struct {
 	metav1.TypeMeta `json:",inline"`

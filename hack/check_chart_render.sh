@@ -248,7 +248,7 @@ has_server_get() {
 
 for resource in \
 	groups oauth2clients oauth2providers organizations projects quotas quotametadata \
-	roles serviceaccounts users organizationusers signingkeys secrets; do
+	roles serviceaccounts users organizationusers organizationssos signingkeys secrets; do
 	has_server_get "$resource" || die "expected get permission for server resource: $resource"
 done
 
@@ -279,6 +279,8 @@ watched=$(yq -r '
 # Organization Lease release deletes the Lease; without delete every release
 # fails and the next writer waits for a takeover.
 [[ "$(server_verbs leases)" == "create,delete,get,update" ]] || die "expected only create, delete, get and update on leases for the server"
+# The SSO handlers get, create, patch and delete one record; nothing lists or watches it.
+[[ "$(server_verbs organizationssos)" == "create,delete,get,patch" ]] || die "expected only create, delete, get and patch on organizationssos for the server"
 [[ -z "$(server_verbs configmaps)" ]] || die "expected no configmaps permission for the server"
 
 # The server reports readiness on /readyz, so a rollout only sends traffic to a
