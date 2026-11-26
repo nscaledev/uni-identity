@@ -29,10 +29,10 @@ These packages define the resource model, runtime identity metadata, delegated
 principal model, and the boundary between RBAC/authn consumers and the internal
 identity storage layout.
 
-The resource model includes `OrganizationSSO`, one record per organization in the
-organization namespace that holds its SSO configuration. org-service writes it through
-[handler/sso](./handler/sso/README.md), uni-auth0 reconciles from it, and it goes with the
-organization namespace.
+The resource model includes `OrganizationSSO`: one record per organization, in the
+organization namespace, that holds its SSO configuration. The org-service writes it through
+[handler/sso](./handler/sso/README.md), and uni-auth0 reconciles from it. The record goes
+away with the organization namespace.
 
 ### Trust, Tokens, And Authorization
 

@@ -212,9 +212,8 @@ func TestActionIsRecordedRatherThanTheMethod(t *testing.T) {
 	require.Equal(t, "serviceaccounts", resource.Type)
 }
 
-// A create is authorized before the resource exists, so its identifier is
-// usually only knowable from the response. A resource with a deterministic name is
-// the exception.
+// A create is authorized before the resource exists, so the identifier of a
+// resource with a random name is only knowable from the response.
 func TestCreateTakesItsIdentifierFromTheResponse(t *testing.T) {
 	t.Parallel()
 

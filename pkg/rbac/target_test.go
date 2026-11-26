@@ -138,8 +138,9 @@ func TestDeprecatedGatesRecordNoObjectAndNoPrimary(t *testing.T) {
 		"an unmigrated call site yields no primary, which a consumer can report as a defect")
 }
 
-// A target that names no object records none, as a create's usually does,
-// because the resource does not exist when it is authorized.
+// A target that names no object records none, as the target of a create with a
+// random resource name does, because the resource does not exist when it is
+// authorized.
 func TestTargetWithoutObjectRecordsNone(t *testing.T) {
 	t.Parallel()
 

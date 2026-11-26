@@ -6,8 +6,8 @@ record per organization.
 ## Intent
 
 org-service writes the record when an administrator sets up SSO or changes its state,
-and reads it when a user joins. uni-auth0 reconciles connections and auto-membership
-from the CRD.
+and reads it when a user joins. From the CRD, uni-auth0 reconciles connections and
+auto-membership.
 
 ## Routes
 
@@ -64,7 +64,7 @@ change on the default group, and does not re-validate on read.
 
 The scope is `identity:organizations/sso` with `read`, `create`, `update` and `delete`.
 Scope matching is exact, so `identity:organizations` never covers it. No seeded role
-holds it; see [`pkg/rbac`](../../rbac/README.md).
+holds it. See [`pkg/rbac`](../../rbac/README.md).
 
 The caller guard (`AllowCaller`) runs after the scope check and before any lookup:
 
@@ -89,8 +89,8 @@ org-service system account.
 ## Invariants
 
 - At most one record per organization.
-- The record is stored as written: identity does not derive or check the connection
-  name, the connection ID or the domains, and stores `verifiedDomains` without
+- The record is stored as written. Identity does not derive or check the connection
+  name, the connection ID or the domains. It stores `verifiedDomains` without
   lower-casing, de-duplication or ordering.
 - Deleting the organization deletes its namespace and the record with it.
 

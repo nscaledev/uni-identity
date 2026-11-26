@@ -81,7 +81,8 @@ func TestCheckCompletesTheDeclaration(t *testing.T) {
 	recorder := &authz.Recorder{}
 	recorder.Declare(requestTarget())
 
-	// A create's check usually names no object: it must not erase what was declared.
+	// A create's check names no object when the resource name is random: it must
+	// not erase what was declared.
 	check := requestTarget()
 	check.ObjectID = uuid.Nil
 	check.ObjectName = ""

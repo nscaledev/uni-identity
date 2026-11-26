@@ -180,7 +180,7 @@ administrator grants to groups.
 
 Two organization resources are outside every organization role's write authority.
 Upstream provider configuration: `administrator` and `auditor` both hold
-`identity:oauth2providers: [read]`; writes belong to `platform-administrator` at global
+`identity:oauth2providers: [read]`. Writes belong to `platform-administrator` at global
 scope, so an organization cannot delete its own provider and lock its users out of login.
 SSO configuration: no organization role holds `identity:organizations/sso` at all (see
 below).

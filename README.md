@@ -82,8 +82,8 @@ The exception to this rule is a platform administrator.
 
 ### Organization SSO
 
-An organization SSO record holds the SSO configuration of an organization: its state
-(`none`, `trial`, `enabled` or `enforced`), its Auth0 connection, the default group of SSO
+An organization SSO record holds the SSO configuration of an organization. It holds the state
+(`none`, `trial`, `enabled` or `enforced`), the Auth0 connection, the default group of SSO
 joiners and the verified domains.
 An organization has at most one.
 Only the organization service writes it, on behalf of the requesting user.
