@@ -139,7 +139,7 @@ func TestDeprecatedGatesRecordNoObjectAndNoPrimary(t *testing.T) {
 }
 
 // A target that names no object records none, as a create's usually does,
-// because the resource usually does not exist when it is authorized.
+// because the resource does not exist when it is authorized.
 func TestTargetWithoutObjectRecordsNone(t *testing.T) {
 	t.Parallel()
 
