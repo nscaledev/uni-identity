@@ -99,7 +99,8 @@ func TestTargetPopulatesTheDecision(t *testing.T) {
 	require.Equal(t, uuid.MustParse("c9bf9e57-1685-4c89-bafb-ff5af830be8a"), decision.ObjectID)
 }
 
-// A create authorizes before the resource exists, so it has no object to name.
+// A create usually authorizes before the resource exists, so it usually has no object to name.
+// A resource with a deterministic name, such as an SSO record, is the exception.
 // That must be representable rather than requiring a placeholder.
 func TestCreateHasNoObject(t *testing.T) {
 	t.Parallel()

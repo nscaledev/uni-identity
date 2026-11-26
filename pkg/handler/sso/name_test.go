@@ -19,10 +19,8 @@ package sso_test
 import (
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/unikorn-cloud/core/pkg/util"
 	"github.com/unikorn-cloud/identity/pkg/handler/sso"
 	"github.com/unikorn-cloud/identity/pkg/ids"
 )
@@ -42,6 +40,7 @@ func TestNameIsDeterministicPerOrganization(t *testing.T) {
 	require.NotEqual(t, sso.Name(a), sso.Name(b))
 	require.Equal(t, sso.Name(a), sso.ID(a).String())
 
-	// A change of the namespace UUID would orphan every stored record.
-	require.Equal(t, util.GenerateDeterministicResourceID(uuid.MustParse("b1e211f8-e6b9-4119-9020-e5b378aeb3a4"), a.String()), sso.Name(a))
+	// UUIDv5 of the organization ID under namespace b1e211f8-e6b9-4119-9020-e5b378aeb3a4, rehashed twice over the raw bytes until the first character is a letter.
+	// A change of the namespace or the derivation would orphan every stored record.
+	require.Equal(t, "e8bd4829-ef1e-519a-a01d-7bff69d6eaa3", sso.Name(a))
 }

@@ -68,7 +68,7 @@ func TestValidateDefaultGroupRoles(t *testing.T) {
 				Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: readOnly}},
 				Project:      []unikornv1.RoleScope{{Name: "identity:projects", Operations: []unikornv1.Operation{unikornv1.Read, unikornv1.Delete}}},
 			}),
-			messages: []string{"project scope", "identity:projects"},
+			messages: []string{`"project-cleaner"`, "project scope", "identity:projects", "grants delete on identity:projects at project scope"},
 		},
 		{
 			name: "global write only",
