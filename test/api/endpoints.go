@@ -173,3 +173,30 @@ func (e *Endpoints) GetAllocation(orgID, projectID, allocationID string) string 
 	return fmt.Sprintf("/api/v1/organizations/%s/projects/%s/allocations/%s",
 		url.PathEscape(orgID), url.PathEscape(projectID), url.PathEscape(allocationID))
 }
+
+// organizationSSO is the path of the SSO configuration of an organization.
+// The four SSO routes share it, because the organization ID names the record.
+func organizationSSO(orgID string) string {
+	return fmt.Sprintf("/api/v1/organizations/%s/sso",
+		url.PathEscape(orgID))
+}
+
+// GetOrganizationSSO returns the endpoint for getting the SSO configuration of an organization.
+func (e *Endpoints) GetOrganizationSSO(orgID string) string {
+	return organizationSSO(orgID)
+}
+
+// CreateOrganizationSSO returns the endpoint for creating the SSO configuration of an organization.
+func (e *Endpoints) CreateOrganizationSSO(orgID string) string {
+	return organizationSSO(orgID)
+}
+
+// UpdateOrganizationSSO returns the endpoint for updating the SSO configuration of an organization.
+func (e *Endpoints) UpdateOrganizationSSO(orgID string) string {
+	return organizationSSO(orgID)
+}
+
+// DeleteOrganizationSSO returns the endpoint for deleting the SSO configuration of an organization.
+func (e *Endpoints) DeleteOrganizationSSO(orgID string) string {
+	return organizationSSO(orgID)
+}

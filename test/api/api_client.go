@@ -219,92 +219,114 @@ func (c *APIClient) GetOrganizationWithResponse(ctx context.Context, orgID strin
 	return response, nil
 }
 
+// sendOrganizationSSO sends one SSO request to a path from Endpoints, with the
+// bearer token, and returns the response for a generated parser.  A nil
+// payload sends no body.
+func (c *APIClient) sendOrganizationSSO(ctx context.Context, method, path string, payload *identityopenapi.OrganizationSSOWrite) (*http.Response, error) {
+	var body io.Reader
+
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return nil, fmt.Errorf("marshaling sso configuration: %w", err)
+		}
+
+		body = bytes.NewReader(data)
+	}
+
+	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return nil, fmt.Errorf("building sso request: %w", err)
+	}
+
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+
+	if c.config.AuthToken != "" {
+		request.Header.Set("Authorization", "Bearer "+c.config.AuthToken)
+	}
+
+	client := &http.Client{Timeout: c.config.RequestTimeout}
+
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("sending sso request: %w", err)
+	}
+
+	return response, nil
+}
+
 // GetOrganizationSSOWithResponse gets an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
 // the error body.
 func (c *APIClient) GetOrganizationSSOWithResponse(ctx context.Context, orgID string) (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	client, err := c.generated()
-	if err != nil {
-		return nil, err
-	}
-
-	organizationID, err := ids.ParseOrganizationID(orgID)
-	if err != nil {
-		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
-	}
-
-	response, err := client.GetApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID)
+	response, err := c.sendOrganizationSSO(ctx, http.MethodGet, c.endpoints.GetOrganizationSSO(orgID), nil)
 	if err != nil {
 		return nil, fmt.Errorf("getting sso configuration: %w", err)
 	}
 
-	return response, nil
+	// The generated parser reads and closes the body.
+	parsed, err := identityopenapi.ParseGetApiV1OrganizationsOrganizationIDSsoResponse(response)
+	if err != nil {
+		return nil, fmt.Errorf("parsing sso configuration response: %w", err)
+	}
+
+	return parsed, nil
 }
 
 // CreateOrganizationSSOWithResponse creates an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
 // the error body.
 func (c *APIClient) CreateOrganizationSSOWithResponse(ctx context.Context, orgID string, payload identityopenapi.OrganizationSSOWrite) (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	client, err := c.generated()
-	if err != nil {
-		return nil, err
-	}
-
-	organizationID, err := ids.ParseOrganizationID(orgID)
-	if err != nil {
-		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
-	}
-
-	response, err := client.PostApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, payload)
+	response, err := c.sendOrganizationSSO(ctx, http.MethodPost, c.endpoints.CreateOrganizationSSO(orgID), &payload)
 	if err != nil {
 		return nil, fmt.Errorf("creating sso configuration: %w", err)
 	}
 
-	return response, nil
+	// The generated parser reads and closes the body.
+	parsed, err := identityopenapi.ParsePostApiV1OrganizationsOrganizationIDSsoResponse(response)
+	if err != nil {
+		return nil, fmt.Errorf("parsing sso configuration response: %w", err)
+	}
+
+	return parsed, nil
 }
 
 // UpdateOrganizationSSOWithResponse updates an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
 // the error body.
 func (c *APIClient) UpdateOrganizationSSOWithResponse(ctx context.Context, orgID string, payload identityopenapi.OrganizationSSOWrite) (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	client, err := c.generated()
-	if err != nil {
-		return nil, err
-	}
-
-	organizationID, err := ids.ParseOrganizationID(orgID)
-	if err != nil {
-		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
-	}
-
-	response, err := client.PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, payload)
+	response, err := c.sendOrganizationSSO(ctx, http.MethodPut, c.endpoints.UpdateOrganizationSSO(orgID), &payload)
 	if err != nil {
 		return nil, fmt.Errorf("updating sso configuration: %w", err)
 	}
 
-	return response, nil
+	// The generated parser reads and closes the body.
+	parsed, err := identityopenapi.ParsePutApiV1OrganizationsOrganizationIDSsoResponse(response)
+	if err != nil {
+		return nil, fmt.Errorf("parsing sso configuration response: %w", err)
+	}
+
+	return parsed, nil
 }
 
 // DeleteOrganizationSSOWithResponse deletes an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
 // the error body.
 func (c *APIClient) DeleteOrganizationSSOWithResponse(ctx context.Context, orgID string) (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	client, err := c.generated()
-	if err != nil {
-		return nil, err
-	}
-
-	organizationID, err := ids.ParseOrganizationID(orgID)
-	if err != nil {
-		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
-	}
-
-	response, err := client.DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID)
+	response, err := c.sendOrganizationSSO(ctx, http.MethodDelete, c.endpoints.DeleteOrganizationSSO(orgID), nil)
 	if err != nil {
 		return nil, fmt.Errorf("deleting sso configuration: %w", err)
 	}
 
-	return response, nil
+	// The generated parser reads and closes the body.
+	parsed, err := identityopenapi.ParseDeleteApiV1OrganizationsOrganizationIDSsoResponse(response)
+	if err != nil {
+		return nil, fmt.Errorf("parsing sso configuration response: %w", err)
+	}
+
+	return parsed, nil
 }
 
 // ListProjects lists all projects in an organization.

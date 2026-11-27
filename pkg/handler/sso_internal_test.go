@@ -397,6 +397,24 @@ func TestSSOGet(t *testing.T) {
 		require.Equal(t, ssoGroupID(t, ssoUserGroup), out.Spec.DefaultGroupId)
 	})
 
+	t.Run("When the stored default group ID is not a group ID it returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		// Only a direct write of the CRD can store such a value: the API
+		// validates the group ID on every write.
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+
+		record.Spec.DefaultGroupID = ssoString("not-a-group-id")
+		require.NoError(t, store.Update(t.Context(), record))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
+
 	t.Run("When the grant is on the organization only it returns the record", func(t *testing.T) {
 		t.Parallel()
 
