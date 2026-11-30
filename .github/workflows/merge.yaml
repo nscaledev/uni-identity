@@ -44,8 +44,8 @@ jobs:
         token: ${{ secrets.OPENAPI_PUBLISH_TOKEN }}
   # Verifies the commit pushed to main and records that commit as deployed to development. Release
   # tags point at commits on main, so every release is then a version the broker has verification
-  # results for, and a consumer can later be checked against any release
-  # (INST-1613). Recording the last pull request head instead left a release commit unknown to the
+  # results for, and a consumer can later be checked against any release.
+  # Recording the last pull request head instead left a release commit unknown to the
   # broker, so a consumer's can-i-deploy against it could only answer "unknown".
   ContractDeployment:
     runs-on: ubuntu-latest
