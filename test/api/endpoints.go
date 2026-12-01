@@ -35,6 +35,16 @@ func (e *Endpoints) GetUserinfo() string {
 	return "/oauth2/v2/userinfo"
 }
 
+// GetOpenIDConfiguration returns the endpoint for the OpenID Connect discovery document.
+func (e *Endpoints) GetOpenIDConfiguration() string {
+	return "/.well-known/openid-configuration"
+}
+
+// GetOpenIDProtectedResource returns the endpoint for the OAuth protected resource document.
+func (e *Endpoints) GetOpenIDProtectedResource() string {
+	return "/.well-known/openid-protected-resource"
+}
+
 // ListOrganizations returns the endpoint for listing all organizations.
 func (e *Endpoints) ListOrganizations() string {
 	return "/api/v1/organizations"

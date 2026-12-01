@@ -30,6 +30,7 @@ import (
 
 	coreopenapi "github.com/unikorn-cloud/core/pkg/openapi"
 	identityopenapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/test/api"
 )
 
 func getWithoutAuth(path string, into any) {
@@ -47,7 +48,7 @@ var _ = Describe("OIDC Discovery", func() {
 			It("should name endpoints under the issuer and serve the advertised JWKS", func() {
 				var discovery identityopenapi.OpenidConfiguration
 
-				getWithoutAuth("/.well-known/openid-configuration", &discovery)
+				getWithoutAuth(api.NewEndpoints().GetOpenIDConfiguration(), &discovery)
 
 				Expect(discovery.Issuer).NotTo(BeEmpty())
 				Expect(discovery.TokenEndpoint).To(Equal(discovery.Issuer + "/oauth2/v2/token"))
@@ -74,7 +75,7 @@ var _ = Describe("OIDC Discovery", func() {
 			It("should name an authorization server and header bearer tokens", func() {
 				var resource coreopenapi.OpenidProtectedResource
 
-				getWithoutAuth("/.well-known/openid-protected-resource", &resource)
+				getWithoutAuth(api.NewEndpoints().GetOpenIDProtectedResource(), &resource)
 
 				Expect(resource.Resource).NotTo(BeEmpty())
 				Expect(resource.AuthorizationServers).NotTo(BeEmpty())

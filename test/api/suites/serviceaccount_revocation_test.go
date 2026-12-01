@@ -29,15 +29,16 @@ import (
 	"github.com/unikorn-cloud/identity/test/api"
 )
 
-// expectTokenAccepted waits until the client's token authenticates. The server
-// checks a service account token against the stored one through an informer
-// cache, so a fresh token can lag a write by a moment.
-func expectTokenAccepted(c *api.APIClient) {
+// expectTokenAccepted waits until the client's token authenticates as the given
+// service account. The server checks a service account token against the stored
+// one through an informer cache, so a fresh token can lag a write by a moment.
+func expectTokenAccepted(c *api.APIClient, serviceAccountID string) {
 	GinkgoHelper()
 
 	eventuallySucceeds(func(g Gomega) {
-		_, err := c.GetUserinfo(ctx)
+		userinfo, err := c.GetUserinfo(ctx)
 		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(userinfo.Sub).To(Equal(serviceAccountID))
 	})
 }
 
@@ -59,7 +60,7 @@ func createServiceAccountClient() (*api.APIClient, string) {
 	Expect(created.Status.AccessToken).NotTo(BeNil(), "the create response must carry the access token")
 
 	c := newBearerClient(config, *created.Status.AccessToken)
-	expectTokenAccepted(c)
+	expectTokenAccepted(c, saID)
 
 	return c, saID
 }
@@ -75,7 +76,7 @@ var _ = Describe("Service Account Token Revocation", func() {
 				Expect(rotated.Status.AccessToken).NotTo(BeNil())
 
 				expectTokenRefused(oldClient)
-				expectTokenAccepted(newBearerClient(config, *rotated.Status.AccessToken))
+				expectTokenAccepted(newBearerClient(config, *rotated.Status.AccessToken), saID)
 			})
 		})
 	})
@@ -102,7 +103,7 @@ var _ = Describe("Service Account Token Revocation", func() {
 				Expect(rotated.Status.AccessToken).NotTo(BeNil())
 
 				expectTokenRefused(selfClient)
-				expectTokenAccepted(newBearerClient(config, *rotated.Status.AccessToken))
+				expectTokenAccepted(newBearerClient(config, *rotated.Status.AccessToken), saID)
 			})
 		})
 
@@ -114,8 +115,9 @@ var _ = Describe("Service Account Token Revocation", func() {
 				expectRequestForbidden(selfClient, "service account", http.MethodPost,
 					api.NewEndpoints().RotateServiceAccount(config.OrgID, otherID), nil)
 
-				_, err := otherClient.GetUserinfo(ctx)
+				userinfo, err := otherClient.GetUserinfo(ctx)
 				Expect(err).NotTo(HaveOccurred(), "a refused rotation must not revoke the other account's token")
+				Expect(userinfo.Sub).To(Equal(otherID))
 			})
 		})
 	})
