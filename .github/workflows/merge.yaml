@@ -115,9 +115,9 @@ jobs:
         PROVIDER_VERSION: ${{ github.sha }}
         GIT_BRANCH: main
       run: make test-contracts-provider-ci
-  # Records development whatever verification concluded: development runs this commit either way, and
-  # a failed verification shows up in consumers' can-i-deploy instead of leaving the record on an
-  # older commit. Only main's tip is recorded, so overlapping merges or a re-run of an older merge
+  # Records development whenever verification ran, passed or failed: development runs this commit either
+  # way, and a failed verification shows up in consumers' can-i-deploy instead of leaving the record on
+  # an older commit. Only main's tip is recorded, so overlapping merges or a re-run of an older merge
   # can't move development back to an older commit.
   RecordDevelopment:
     needs: ContractDeployment
@@ -141,6 +141,16 @@ jobs:
         tip="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
         if [ "$tip" != "$SHA" ]; then
           echo "::notice title=Development not recorded::main has moved on to $tip, whose own merge run records it"
+          exit 0
+        fi
+        # Record only a commit the broker has verification results for, passed or failed. If verification
+        # never ran (a kind or download flake), recording the commit would leave consumers' can-i-deploy
+        # with no result to read, so development stays on the last verified commit instead.
+        results="$(curl -fsS -u "$PACT_BROKER_USERNAME:$PACT_BROKER_PASSWORD" -G "$PACT_BROKER_BASE_URL/matrix" \
+          --data-urlencode "q[][pacticipant]=uni-identity" --data-urlencode "q[][version]=$SHA" \
+          | jq '[.matrix[]? | select(.verificationResult != null and .provider.version.number == env.SHA)] | length')"
+        if [ "$results" = 0 ]; then
+          echo "::warning title=Development not recorded::the broker has no verification results for $SHA, so development stays on the last verified commit"
           exit 0
         fi
         docker run --rm --network host -e PACT_BROKER_BASE_URL -e PACT_BROKER_USERNAME -e PACT_BROKER_PASSWORD \
