@@ -65,7 +65,8 @@ var _ = Describe("OIDC Discovery", func() {
 				var jwks identityopenapi.JwksResponse
 
 				getWithoutAuth(jwksURI.Path, &jwks)
-				Expect(jwks.Keys).NotTo(BeEmpty(), "the advertised JWKS must publish a signing key")
+				Expect(jwks.Keys).NotTo(BeNil(), "the advertised JWKS must publish its keys")
+				Expect(*jwks.Keys).NotTo(BeEmpty(), "the advertised JWKS must publish a signing key")
 			})
 		})
 
