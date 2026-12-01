@@ -69,12 +69,22 @@ var _ = Describe("Reader Role", Ordered, ContinueOnFailure, func() {
 
 	Context("When a group holding the reader role is linked to a project", func() {
 		Describe("Given the service account in that group", func() {
-			It("should grant only read operations on the project", func() {
+			It("should grant only read operations in the organization and on the project", func() {
 				project := api.WaitForProjectInACL(readerClient, ctx, config, projectID)
 
 				Expect(project.Endpoints).To(ContainElement(HaveField("Name", "identity:projects")))
 
-				for _, endpoint := range project.Endpoints {
+				endpoints := project.Endpoints
+
+				acl, err := readerClient.GetOrganizationACL(ctx, config.OrgID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(acl.Organization).NotTo(BeNil())
+				Expect(acl.Organization.Endpoints).NotTo(BeNil())
+				Expect(*acl.Organization.Endpoints).To(ContainElement(HaveField("Name", "identity:quotas")))
+
+				endpoints = append(endpoints, *acl.Organization.Endpoints...)
+
+				for _, endpoint := range endpoints {
 					Expect(endpoint.Operations).To(ConsistOf(identityopenapi.Read),
 						"reader should only read %s", endpoint.Name)
 				}
