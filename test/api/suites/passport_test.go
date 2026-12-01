@@ -412,7 +412,7 @@ var _ = Describe("Passport Token Exchange", func() {
 				}
 
 				Expect(resp.StatusCode).To(Equal(http.StatusBadRequest))
-				Expect(string(respBody)).NotTo(ContainSubstring("access_token"))
+				expectExchangeOAuth2Error(respBody, identityopenapi.InvalidRequest, "")
 			})
 		})
 

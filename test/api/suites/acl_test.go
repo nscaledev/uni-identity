@@ -81,10 +81,8 @@ var _ = Describe("Access Control Discovery", func() {
 				GinkgoWriter.Printf("Global ACL retrieved with %d organizations\n", len(*acl.Organizations))
 			})
 
-			It("should grant the auditor only read operations in the organization", func() {
-				if auditClient == nil {
-					Skip("AUDIT_AUTH_TOKEN must be set by integration fixtures")
-				}
+			It("should grant the auditor only read operations in the organization and its projects", func() {
+				Expect(auditClient).NotTo(BeNil(), "AUDIT_AUTH_TOKEN must be set by integration fixtures")
 
 				acl, err := auditClient.GetGlobalACL(ctx)
 
@@ -94,8 +92,18 @@ var _ = Describe("Access Control Discovery", func() {
 
 				var endpoints []identityopenapi.AclEndpoint
 				for _, org := range *acl.Organizations {
-					if org.Id == config.OrgID && org.Endpoints != nil {
-						endpoints = *org.Endpoints
+					if org.Id != config.OrgID {
+						continue
+					}
+
+					if org.Endpoints != nil {
+						endpoints = append(endpoints, *org.Endpoints...)
+					}
+
+					if org.Projects != nil {
+						for _, project := range *org.Projects {
+							endpoints = append(endpoints, project.Endpoints...)
+						}
 					}
 				}
 
