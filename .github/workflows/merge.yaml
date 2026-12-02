@@ -112,13 +112,13 @@ jobs:
         PROVIDER_VERSION: ${{ github.sha }}
         GIT_BRANCH: main
       run: make test-contracts-provider-ci
-  # Records development for main's tip whenever its verification ran, passed or failed, so a failed
-  # verification shows up in consumers' can-i-deploy. Only main's tip is recorded, so overlapping
-  # merges or a re-run of an older merge can't move development back to an older commit.
+  # Records development for main's tip only when its verification passed (ContractDeployment
+  # succeeded). A failure, or a run that never verified, leaves the earlier record, so consumers'
+  # can-i-deploy never meets a version with missing or partial results. Only main's tip is recorded,
+  # so overlapping merges or a re-run of an older merge can't move development back to an older commit.
   # test/ci/record_development_test.sh runs the recording step.
   RecordDevelopment:
     needs: ContractDeployment
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # No concurrency group: GitHub keeps one pending job per group, so an older merge finishing
     # later would replace, and cancel, the newest commit's pending recording. Each run instead
@@ -141,10 +141,9 @@ jobs:
           echo "::notice title=Development not recorded::main has moved on to $tip; only main's tip is recorded"
           exit 0
         fi
-        # Record only a commit the broker has verification results for, passed or failed. If verification
-        # never ran (a kind or download flake), recording the commit would leave consumers' can-i-deploy
-        # with no result to read, so the earlier record stays. The broker URL ends in a slash, and
-        # pipefail (shell: bash) fails the step if the broker can't be read.
+        # A backstop: record only a commit the broker has verification results for, since recording
+        # one without them would leave consumers' can-i-deploy nothing to read. The broker URL ends in
+        # a slash, and pipefail (shell: bash) fails the step if the broker can't be read.
         results="$(curl -fsS -u "$PACT_BROKER_USERNAME:$PACT_BROKER_PASSWORD" -G "${PACT_BROKER_BASE_URL%/}/matrix" \
           --data-urlencode "q[][pacticipant]=uni-identity" --data-urlencode "q[][version]=$SHA" \
           | jq '[.matrix[]? | select(.verificationResult != null and .provider.version.number == env.SHA)] | length')"

@@ -462,7 +462,7 @@ make test-contracts-provider-verbose
 
 Contract verification runs automatically in CI:
 - **Pull Requests**: Verifies contracts and publishes verification results to Pact Broker
-- **Merges to main**: Verifies contracts under main's commit, then records that commit as deployed to `development`, even if verification failed, so consumers' `can-i-deploy` reports the failure. Only main's tip is recorded.
+- **Merges to main**: Verifies contracts under main's commit, then records that commit as deployed to `development` only if verification passed. A failure leaves the earlier record, so consumers' `can-i-deploy` never meets a version with missing or partial results. Only main's tip is recorded.
 - **Webhook runs**: Publish results under the commit that was checked out and verified.
 
 ### Automated Provider Verification (Webhook)

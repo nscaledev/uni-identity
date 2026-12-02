@@ -15,6 +15,10 @@ yq -r "${STEP} | .run" "${WORKFLOW}" > "${WORK}/step.sh"
 # GitHub runs only "shell: bash" with pipefail; without it a failed curl leaves an empty count.
 if [[ "$(yq -r "${STEP} | .shell" "${WORKFLOW}")" == bash ]]; then echo "ok   shell-bash"; else echo "FAIL shell-bash: the step must set shell: bash"; failed=1; fi
 
+# With no if:, the job runs only when ContractDeployment succeeded, so a failed or partial
+# verification is never recorded.
+if [[ "$(yq -r '.jobs.RecordDevelopment.if' "${WORKFLOW}")" == null ]]; then echo "ok   passed-only"; else echo "FAIL passed-only: RecordDevelopment must not override needs with if:"; failed=1; fi
+
 mkdir "${WORK}/bin"
 cat > "${WORK}/bin/gh" <<'EOF'
 #!/usr/bin/env bash
