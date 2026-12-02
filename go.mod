@@ -17,7 +17,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/spjmurray/go-util v0.1.3
 	github.com/stretchr/testify v1.12.1
-	github.com/unikorn-cloud/core v1.21.0
+	github.com/unikorn-cloud/core v1.24.0
 	github.com/yaronf/httpsign v0.5.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.65.0
