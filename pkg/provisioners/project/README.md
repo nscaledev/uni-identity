@@ -57,6 +57,10 @@ lands between the last list and the namespace delete. That gap is accepted, not 
 Before rolling back to a release without this wait, check no project is held: the old code drops
 every held project's allocations with the namespace.
 
+A held project shows in the `unikorn_identity_project_delete_held_*` gauges (see
+[`pkg/controllers/metrics`](../../controllers/metrics/README.md)); the
+[runbook](../../../docs/runbooks/project-delete-held.md) says what to do.
+
 ## Invariants
 
 - one project should resolve to exactly one projected namespace under the label contract
