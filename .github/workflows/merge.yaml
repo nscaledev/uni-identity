@@ -44,13 +44,18 @@ jobs:
         token: ${{ secrets.OPENAPI_PUBLISH_TOKEN }}
   # Verifies the commit pushed to main and records that commit as deployed to development, so the
   # version recorded there is main's own commit, which the broker has verification results for.
-  # Recording the last pull request head instead recorded a commit that never landed on main.
+  # A pull request head is not on main after a squash or rebase merge.
   ContractDeployment:
     runs-on: ubuntu-latest
+    # One merge at a time, oldest first, so an older merge can't set the broker's main branch head
+    # after a newer one. queue: max keeps every pending run instead of replacing it.
+    concurrency:
+      group: contract-deployment-main
+      queue: max
     steps:
     - name: Checkout
       uses: actions/checkout@v4
-    # Associates main's commit with the main branch and the main tag, which consumers' selectors use.
+    # Associates main's commit with the main branch, which consumers' selectors use, and tags it main.
     - name: Set Main Branch
       run: |
         docker run --rm \
@@ -112,17 +117,17 @@ jobs:
         PROVIDER_VERSION: ${{ github.sha }}
         GIT_BRANCH: main
       run: make test-contracts-provider-ci
-  # Records development for main's tip only when its verification passed (ContractDeployment
-  # succeeded). A failure, or a run that never verified, leaves the earlier record, so consumers'
-  # can-i-deploy never meets a version with missing or partial results. Only main's tip is recorded,
-  # so overlapping merges or a re-run of an older merge can't move development back to an older commit.
-  # test/ci/record_development_test.sh runs the recording step.
+  # Records development for main's tip once ContractDeployment has finished, whether verification
+  # passed or failed: webhook verifications label their results with main's tip, so development must
+  # follow it for consumers' can-i-deploy to read them. A run that never verified is not recorded (the
+  # backstop below). Only main's tip is recorded, checked just before recording, so overlapping
+  # merges or a re-run of an older merge can't move development back to an older commit.
+  # test/ci/record_development_test.sh runs the recording step and checks this job.
   RecordDevelopment:
     needs: ContractDeployment
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # No concurrency group: GitHub keeps one pending job per group, so an older merge finishing
-    # later would replace, and cancel, the newest commit's pending recording. Each run instead
-    # records only while its commit is main's tip, checked just before recording.
+    timeout-minutes: 10
     steps:
     - name: Pull the Pact CLI
       run: docker pull pactfoundation/pact-cli:latest
@@ -136,19 +141,19 @@ jobs:
         PACT_BROKER_USERNAME: ${{ vars.PACT_BROKER_USERNAME }}
         PACT_BROKER_PASSWORD: ${{ secrets.PACT_BROKER_PASSWORD }}
       run: |
-        tip="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
-        if [ "$tip" != "$SHA" ]; then
-          echo "::notice title=Development not recorded::main has moved on to $tip; only main's tip is recorded"
-          exit 0
-        fi
         # A backstop: record only a commit the broker has verification results for, since recording
         # one without them would leave consumers' can-i-deploy nothing to read. The broker URL ends in
         # a slash, and pipefail (shell: bash) fails the step if the broker can't be read.
-        results="$(curl -fsS -u "$PACT_BROKER_USERNAME:$PACT_BROKER_PASSWORD" -G "${PACT_BROKER_BASE_URL%/}/matrix" \
+        results="$(curl -fsS --max-time 60 -u "$PACT_BROKER_USERNAME:$PACT_BROKER_PASSWORD" -G "${PACT_BROKER_BASE_URL%/}/matrix" \
           --data-urlencode "q[][pacticipant]=uni-identity" --data-urlencode "q[][version]=$SHA" \
           | jq '[.matrix[]? | select(.verificationResult != null and .provider.version.number == env.SHA)] | length')"
-        if [ "$results" = 0 ]; then
+        if [ "${results:-0}" = 0 ]; then
           echo "::warning title=Development not recorded::the broker has no verification results for $SHA, so the earlier development record stays"
+          exit 0
+        fi
+        tip="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
+        if [ "$tip" != "$SHA" ]; then
+          echo "::notice title=Development not recorded::main has moved on to $tip; only main's tip is recorded"
           exit 0
         fi
         docker run --rm --network host -e PACT_BROKER_BASE_URL -e PACT_BROKER_USERNAME -e PACT_BROKER_PASSWORD \
