@@ -36,6 +36,10 @@ const UNISentinel = "uni"
 // scraped metrics. It is the same for every binary in the service.
 const Service = "unikorn-identity"
 
+// UnknownResourceKind stands in for an allocation with no, or an empty, resource kind label,
+// in the project's allocation wait message and in the held delete metrics.
+const UnknownResourceKind = "unknown"
+
 var (
 	// Application is the application name.
 	//nolint:gochecknoglobals
