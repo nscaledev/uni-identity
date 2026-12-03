@@ -96,7 +96,7 @@ func newInternalTestClient(t *testing.T, r *userListRecorder) *Client {
 
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithInterceptorFuncs(r.funcs()).Build()
 
-	return New(c, internalTestNamespace, common.IssuerValue{URL: "https://identity.example.com"})
+	return New(c, c, internalTestNamespace, common.IssuerValue{URL: "https://identity.example.com"})
 }
 
 func TestGetGlobalUserListsWithoutCacheOptions(t *testing.T) {
@@ -112,7 +112,9 @@ func TestGetGlobalUserListsWithoutCacheOptions(t *testing.T) {
 	require.Nil(t, r.lists[0].UnsafeDisableDeepCopy)
 }
 
-func TestListReadsUsersWithoutCacheOptions(t *testing.T) {
+// TestListMakesNoUserList checks that the member list reads each member's User
+// by name and never lists every User.
+func TestListMakesNoUserList(t *testing.T) {
 	t.Parallel()
 
 	r := &userListRecorder{}
@@ -122,8 +124,7 @@ func TestListReadsUsersWithoutCacheOptions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, users, 1)
 	require.Equal(t, internalTestSubject, users[0].Spec.Subject)
-	require.Len(t, r.lists, 1)
-	require.Nil(t, r.lists[0].UnsafeDisableDeepCopy)
+	require.Empty(t, r.lists)
 }
 
 // TestConvertSharesNoMemoryWithTheUser checks that convert copies every value

@@ -54,9 +54,9 @@ func testClient(t *testing.T, roles ...*unikornv1.Role) *Client {
 		builder = builder.WithObjects(role)
 	}
 
-	// Match New's real signature (client, namespace, issuer); the issuer is
+	// Match New's real signature (client, namespace, issuer, users); the issuer is
 	// unused by role validation — pass its zero value.
-	return New(builder.Build(), testNamespace, common.IssuerValue{})
+	return New(builder.Build(), testNamespace, common.IssuerValue{}, nil)
 }
 
 func testACL(endpoints openapi.AclEndpoints) context.Context {

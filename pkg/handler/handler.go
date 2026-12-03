@@ -58,8 +58,10 @@ type Handler struct {
 	// client accesses Kubernetes directly.
 	client client.Client
 
-	// readCache serves the organization list and its includes. Other handler
-	// reads use client, so a resource API reads its own writes.
+	// readCache serves the organization list and its includes, and the User
+	// lookups of group saves and the organization user list (through userdb
+	// and by name). Other handler reads use client, so a resource API reads
+	// its own writes.
 	readCache client.Reader
 
 	// namespace is the namespace we are running in.
@@ -74,7 +76,9 @@ type Handler struct {
 	// rbac gives access to low level rbac functionality.
 	rbac *rbac.RBAC
 
-	// userdb resolves the caller for the organization list, from readCache.
+	// userdb resolves the caller for the organization list and a group save's
+	// members, from readCache.  The organization user list reads member Users
+	// from readCache too.
 	userdb *userdb.UserDatabase
 
 	// options allows behaviour to be defined on the CLI.
@@ -540,7 +544,7 @@ func (h *Handler) GetApiV1OrganizationsOrganizationIDGroups(w http.ResponseWrite
 		return
 	}
 
-	result, err := groups.New(h.client, h.namespace, h.options.Issuer).List(r.Context(), organizationID)
+	result, err := groups.New(h.client, h.namespace, h.options.Issuer, h.userdb).List(r.Context(), organizationID)
 	if err != nil {
 		errors.HandleError(w, r, err)
 		return
@@ -563,7 +567,7 @@ func (h *Handler) PostApiV1OrganizationsOrganizationIDGroups(w http.ResponseWrit
 		return
 	}
 
-	result, err := groups.New(h.client, h.namespace, h.options.Issuer).Create(r.Context(), organizationID, request)
+	result, err := groups.New(h.client, h.namespace, h.options.Issuer, h.userdb).Create(r.Context(), organizationID, request)
 	if err != nil {
 		errors.HandleError(w, r, err)
 		return
@@ -579,7 +583,7 @@ func (h *Handler) GetApiV1OrganizationsOrganizationIDGroupsGroupid(w http.Respon
 		return
 	}
 
-	result, err := groups.New(h.client, h.namespace, h.options.Issuer).Get(r.Context(), organizationID, groupID.String())
+	result, err := groups.New(h.client, h.namespace, h.options.Issuer, h.userdb).Get(r.Context(), organizationID, groupID.String())
 	if err != nil {
 		errors.HandleError(w, r, err)
 		return
@@ -595,7 +599,7 @@ func (h *Handler) DeleteApiV1OrganizationsOrganizationIDGroupsGroupid(w http.Res
 		return
 	}
 
-	if err := groups.New(h.client, h.namespace, h.options.Issuer).Delete(r.Context(), organizationID, groupID.String()); err != nil {
+	if err := groups.New(h.client, h.namespace, h.options.Issuer, h.userdb).Delete(r.Context(), organizationID, groupID.String()); err != nil {
 		errors.HandleError(w, r, err)
 		return
 	}
@@ -617,7 +621,7 @@ func (h *Handler) PutApiV1OrganizationsOrganizationIDGroupsGroupid(w http.Respon
 		return
 	}
 
-	if err := groups.New(h.client, h.namespace, h.options.Issuer).Update(r.Context(), organizationID, groupID.String(), request); err != nil {
+	if err := groups.New(h.client, h.namespace, h.options.Issuer, h.userdb).Update(r.Context(), organizationID, groupID.String(), request); err != nil {
 		errors.HandleError(w, r, err)
 		return
 	}
@@ -920,7 +924,7 @@ func (h *Handler) PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAcco
 }
 
 func (h *Handler) usersClient() *users.Client {
-	return users.New(h.client, h.namespace, h.options.Issuer)
+	return users.New(h.client, h.readCache, h.namespace, h.options.Issuer)
 }
 
 func (h *Handler) GetApiV1OrganizationsOrganizationIDUsers(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {

@@ -19,6 +19,7 @@ package groups
 
 import (
 	"context"
+	goerrors "errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,10 +34,10 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/ids"
 	"github.com/unikorn-cloud/identity/pkg/openapi"
 	"github.com/unikorn-cloud/identity/pkg/rbac"
+	"github.com/unikorn-cloud/identity/pkg/userdb"
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/utils/ptr"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -46,13 +47,17 @@ type Client struct {
 	client    client.Client
 	namespace string
 	issuer    common.IssuerValue
+
+	// users resolves a subject to its User from the informer cache.
+	users *userdb.UserDatabase
 }
 
-func New(client client.Client, namespace string, internalIssuer common.IssuerValue) *Client {
+func New(client client.Client, namespace string, internalIssuer common.IssuerValue, users *userdb.UserDatabase) *Client {
 	return &Client{
 		client:    client,
 		namespace: namespace,
 		issuer:    internalIssuer,
+		users:     users,
 	}
 }
 
@@ -253,69 +258,118 @@ func principalSubjects(in []groupPrincipal) []unikornv1.GroupSubject {
 	return deduplicateGroupSubjects(subjects)
 }
 
-// findUserBySubject finds a User resource by subject field.
-func (c *Client) findUserBySubject(ctx context.Context, subject string) (*unikornv1.User, error) {
-	var users unikornv1.UserList
-	if err := c.client.List(ctx, &users, &client.ListOptions{Namespace: c.namespace}); err != nil {
-		return nil, fmt.Errorf("%w: failed to list users", err)
+// resolveUser finds the User a subject at our own issuer names.  It reads the
+// informer cache first; on a miss it makes one live Get at the deterministic
+// name, which a User created through the API has, so a User invited a moment
+// ago on another replica is found before the watch catches up.  The cached User
+// only supplies the key used to find the OrganizationUser; that is read live
+// and decides membership.  See the README's "Subject Matching" section.
+func (c *Client) resolveUser(ctx context.Context, subject string) (*unikornv1.User, error) {
+	user, err := c.users.GetUser(ctx, subject)
+	if err == nil {
+		return user, nil
 	}
 
-	index, ambiguous := unikornv1.MatchSubject(users.Items, subject)
-	if ambiguous {
+	if goerrors.Is(err, userdb.ErrAmbiguousSubject) {
 		return nil, fmt.Errorf("%w: subject %s matches more than one user", coreerrors.ErrConsistency, subject)
 	}
 
-	if index < 0 {
-		return nil, errors.OAuth2InvalidRequest(fmt.Sprintf("user with subject %s does not exist", subject))
+	if !goerrors.Is(err, userdb.ErrUserNotFound) {
+		return nil, fmt.Errorf("%w: failed to look up user with subject %s", err, subject)
 	}
 
-	return users.Items[index].DeepCopy(), nil
+	user = &unikornv1.User{}
+
+	if err := c.client.Get(ctx, client.ObjectKey{Namespace: c.namespace, Name: unikornv1.GlobalUserName(subject)}, user); err != nil {
+		if kerrors.IsNotFound(err) {
+			return nil, errors.OAuth2InvalidRequest(fmt.Sprintf("user with subject %s does not exist", subject))
+		}
+
+		return nil, fmt.Errorf("%w: failed to get user with subject %s", err, subject)
+	}
+
+	if unikornv1.NormalizeSubject(user.Spec.Subject) != unikornv1.NormalizeSubject(subject) {
+		return nil, fmt.Errorf("%w: canonical user subject does not match", coreerrors.ErrConsistency)
+	}
+
+	return user, nil
 }
 
-// findOrgUserByUserID finds an OrganizationUser in an org by the user ID label.
-func (c *Client) findOrgUserByUserID(ctx context.Context, orgNamespace, userID string) (*unikornv1.OrganizationUser, error) {
+// organizationUsersByUser makes one live List of an organization's
+// OrganizationUsers and groups them by the user they belong to.
+func (c *Client) organizationUsersByUser(ctx context.Context, orgNamespace string) (map[string][]string, error) {
 	var orgUsers unikornv1.OrganizationUserList
 
-	selector := labels.SelectorFromSet(labels.Set{constants.UserLabel: userID})
-	if err := c.client.List(ctx, &orgUsers, &client.ListOptions{Namespace: orgNamespace, LabelSelector: selector}); err != nil {
+	if err := c.client.List(ctx, &orgUsers, &client.ListOptions{Namespace: orgNamespace}); err != nil {
 		return nil, fmt.Errorf("%w: failed to list organization users", err)
 	}
 
-	switch len(orgUsers.Items) {
-	case 0:
-		return nil, errors.OAuth2InvalidRequest(fmt.Sprintf("user with ID %s is not a member of this organization", userID))
-	case 1:
-		return &orgUsers.Items[0], nil
-	default:
-		return nil, fmt.Errorf("%w: inconsistent number of organisation users for user with ID %s", coreerrors.ErrConsistency, userID)
+	out := make(map[string][]string, len(orgUsers.Items))
+
+	for i := range orgUsers.Items {
+		userID := orgUsers.Items[i].Labels[constants.UserLabel]
+		out[userID] = append(out[userID], orgUsers.Items[i].Name)
 	}
+
+	return out, nil
 }
 
 // subjectsToPrincipals resolves each subject to the principal it names,
 // filling in the organization user ID for subjects at this deployment's own
 // issuer.  Subjects at an external issuer have no organization user record and
-// keep an empty ID.
+// keep an empty ID.  Every subject is resolved before the OrganizationUser
+// List, so a bad request never pays for it, and a request with no subject at
+// our own issuer never makes it.
 func (c *Client) subjectsToPrincipals(ctx context.Context, subjects []unikornv1.GroupSubject, organization *organizations.Meta) ([]groupPrincipal, error) {
-	principals := make([]groupPrincipal, 0, len(subjects))
+	principals := make([]groupPrincipal, len(subjects))
+	userNames := make([]string, len(subjects))
+	internal := false
 
-	for _, subject := range subjects {
-		principal := groupPrincipal{subject: subject}
+	for i, subject := range subjects {
+		principals[i].subject = subject
 
-		if subject.Issuer == c.issuer.URL {
-			user, err := c.findUserBySubject(ctx, subject.ID)
-			if err != nil {
-				return nil, err
-			}
-
-			orgUser, err := c.findOrgUserByUserID(ctx, organization.Namespace, user.Name)
-			if err != nil {
-				return nil, err
-			}
-
-			principal.userID = orgUser.Name
+		if subject.Issuer != c.issuer.URL {
+			continue
 		}
 
-		principals = append(principals, principal)
+		user, err := c.resolveUser(ctx, subject.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		userNames[i] = user.Name
+		internal = true
+	}
+
+	if !internal {
+		return principals, nil
+	}
+
+	members, err := c.organizationUsersByUser(ctx, organization.Namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	return assignOrganizationUsers(principals, userNames, members)
+}
+
+// assignOrganizationUsers sets each principal's organization user ID from the
+// memberships of the user it names.  userNames[i] is empty for a principal at
+// an external issuer.
+func assignOrganizationUsers(principals []groupPrincipal, userNames []string, members map[string][]string) ([]groupPrincipal, error) {
+	for i, userName := range userNames {
+		if userName == "" {
+			continue
+		}
+
+		switch orgUsers := members[userName]; len(orgUsers) {
+		case 0:
+			return nil, errors.OAuth2InvalidRequest(fmt.Sprintf("user with ID %s is not a member of this organization", userName))
+		case 1:
+			principals[i].userID = orgUsers[0]
+		default:
+			return nil, fmt.Errorf("%w: inconsistent number of organisation users for user with ID %s", coreerrors.ErrConsistency, userName)
+		}
 	}
 
 	return principals, nil
