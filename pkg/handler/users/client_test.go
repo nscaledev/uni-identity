@@ -131,7 +131,7 @@ func newUserTestFixtureWithObjects(t *testing.T, objects []client.Object, interc
 
 	return &userTestFixture{
 		client:      c,
-		usersClient: users.New(c, testNamespace, issuer),
+		usersClient: users.New(c, c, testNamespace, issuer),
 	}
 }
 

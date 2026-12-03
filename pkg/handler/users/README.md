@@ -135,7 +135,12 @@ The user read model is assembled from multiple sources:
 This is why list and get operations are more aggregation-oriented than most of the other handler
 clients.
 
-`List` and the lookup by subject on the create path read every `User` from the API server.
+`List` lists the organization's `OrganizationUser`s live, then reads each member's `User` by name
+from the informer cache, with one live `Get` on a miss (`common.GetUserByName`). It makes no live
+`User` `List`. A member whose `User` is in neither is a 500 consistency error, never a skipped row. A
+cached `User` name always means the same person (see the userdb README's "Readers", unless a `User`
+is deleted or edited outside the API), so the cache can miss a user but never name the wrong one. The lookup by subject on the create path still reads
+every `User` from the API server.
 
 ## Invariants
 
