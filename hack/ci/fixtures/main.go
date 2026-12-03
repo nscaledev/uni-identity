@@ -148,16 +148,20 @@ func main() {
 	// ci-user-group: project user — project-scoped access only.
 	userGroupID := fixturelib.CreateGroup(ctx, ac, orgID, "ci-user-group", []string{userRoleID})
 
+	// ci-audit-group: organization auditor — read-only at org scope.
+	auditGroupID := fixturelib.CreateGroup(ctx, ac, orgID, "ci-audit-group", []string{auditRoleID})
+
 	// ── Create Project ────────────────────────────────────────────────────────
-	// Both groups are members so both service accounts can access project endpoints.
-	projectID := fixturelib.CreateProject(ctx, ac, orgID, "ci-test-project", []string{adminGroupID, userGroupID})
+	// The admin and user groups are members so both service accounts can access
+	// project endpoints. The audit group is a member so any project-scoped grant
+	// on the auditor role shows up in its ACL, where acl_test.go checks it is read-only.
+	projectID := fixturelib.CreateProject(ctx, ac, orgID, "ci-test-project", []string{adminGroupID, userGroupID, auditGroupID})
 
 	// ── Create user and ServiceAccounts ───────────────────────────────────────
 	const ciFixtureUserSubject = "ci-user@nscale.test"
 
 	adminSAID, adminToken := fixturelib.CreateServiceAccount(ctx, ac, orgID, "ci-admin-sa", []string{adminGroupID})
 	userSAID, serviceAccountToken := fixturelib.CreateServiceAccount(ctx, ac, orgID, "ci-user-sa", []string{userGroupID})
-	auditGroupID := fixturelib.CreateGroup(ctx, ac, orgID, "ci-audit-group", []string{auditRoleID})
 	_, auditToken := fixturelib.CreateServiceAccount(ctx, ac, orgID, "ci-audit-sa", []string{auditGroupID})
 
 	userID := fixturelib.CreateUser(ctx, ac, orgID, ciFixtureUserSubject, []string{userGroupID})
