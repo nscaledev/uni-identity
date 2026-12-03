@@ -48,12 +48,13 @@ var _ = Describe("OIDC Discovery", func() {
 			It("should name endpoints under the issuer and serve the advertised JWKS", func() {
 				var discovery identityopenapi.OpenidConfiguration
 
-				getWithoutAuth(api.NewEndpoints().GetOpenIDConfiguration(), &discovery)
+				endpoints := api.NewEndpoints()
+				getWithoutAuth(endpoints.GetOpenIDConfiguration(), &discovery)
 
 				Expect(discovery.Issuer).NotTo(BeEmpty())
-				Expect(discovery.TokenEndpoint).To(Equal(discovery.Issuer + "/oauth2/v2/token"))
-				Expect(discovery.UserinfoEndpoint).To(Equal(discovery.Issuer + "/oauth2/v2/userinfo"))
-				Expect(discovery.JwksUri).To(Equal(discovery.Issuer + "/oauth2/v2/jwks"))
+				Expect(discovery.TokenEndpoint).To(Equal(discovery.Issuer + endpoints.Token()))
+				Expect(discovery.UserinfoEndpoint).To(Equal(discovery.Issuer + endpoints.GetUserinfo()))
+				Expect(discovery.JwksUri).To(Equal(discovery.Issuer + endpoints.GetJWKS()))
 				Expect(discovery.GrantTypesSupported).To(ContainElements(
 					identityopenapi.UrnIetfParamsOauthGrantTypeTokenExchange,
 					identityopenapi.ClientCredentials,

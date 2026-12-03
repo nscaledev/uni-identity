@@ -22,6 +22,7 @@ package suites
 
 import (
 	"net/http"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -115,9 +116,13 @@ var _ = Describe("Service Account Token Revocation", func() {
 				expectRequestForbidden(selfClient, "service account", http.MethodPost,
 					api.NewEndpoints().RotateServiceAccount(config.OrgID, otherID), nil)
 
-				userinfo, err := otherClient.GetUserinfo(ctx)
-				Expect(err).NotTo(HaveOccurred(), "a refused rotation must not revoke the other account's token")
-				Expect(userinfo.Sub).To(Equal(otherID))
+				// A revocation reaches each replica's informer cache after the write, so a
+				// single check straight after the 403 could miss one. Keep checking for a while.
+				Consistently(func(g Gomega) {
+					userinfo, err := otherClient.GetUserinfo(ctx)
+					g.Expect(err).NotTo(HaveOccurred(), "a refused rotation must not revoke the other account's token")
+					g.Expect(userinfo.Sub).To(Equal(otherID))
+				}).WithTimeout(15 * time.Second).WithPolling(time.Second).Should(Succeed())
 			})
 		})
 	})

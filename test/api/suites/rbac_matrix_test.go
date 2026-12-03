@@ -103,7 +103,9 @@ var _ = Describe("RBAC Enforcement", func() {
 				Expect(resp).NotTo(BeNil())
 				Expect(resp.StatusCode).To(Equal(http.StatusForbidden))
 			})
+		})
 
+		Describe("Given requests in a non-member organization", func() {
 			It("should be denied creating resources and reading users and quotas", func() {
 				Expect(config.UnauthorisedOrgID).NotTo(BeEmpty(),
 					"UNAUTHORISED_ORG_ID must be set by integration fixtures")
