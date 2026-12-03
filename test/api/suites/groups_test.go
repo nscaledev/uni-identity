@@ -348,7 +348,7 @@ var _ = Describe("Group Management", func() {
 				// Additionally, the dangling subject has Issuer: c.issuer.URL, so it is NOT
 				// skipped by the "continue // Skip external subjects" guard in subjectsToUserIDs.
 				// Any subsequent GET→PUT round-trip using the subjects API path will call
-				// findUserBySubject on the dangling entry and return an error, breaking group updates.
+				// resolveUser on the dangling entry and return an error, breaking group updates.
 				updatedGroup, err := client.GetGroup(ctx, config.OrgID, groupID)
 				Expect(err).NotTo(HaveOccurred())
 
