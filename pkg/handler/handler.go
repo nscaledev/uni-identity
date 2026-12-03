@@ -58,8 +58,10 @@ type Handler struct {
 	// client accesses Kubernetes directly.
 	client client.Client
 
-	// readCache serves the organization list and its includes. Other handler
-	// reads use client, so a resource API reads its own writes.
+	// readCache serves the organization list and its includes, and the User
+	// lookups of group saves and the organization user list (through userdb
+	// and by name). Other handler reads use client, so a resource API reads
+	// its own writes.
 	readCache client.Reader
 
 	// namespace is the namespace we are running in.
@@ -75,7 +77,8 @@ type Handler struct {
 	rbac *rbac.RBAC
 
 	// userdb resolves the caller for the organization list and a group save's
-	// members, from readCache.
+	// members, from readCache.  The organization user list reads member Users
+	// from readCache too.
 	userdb *userdb.UserDatabase
 
 	// options allows behaviour to be defined on the CLI.
@@ -921,7 +924,7 @@ func (h *Handler) PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAcco
 }
 
 func (h *Handler) usersClient() *users.Client {
-	return users.New(h.client, h.namespace, h.options.Issuer)
+	return users.New(h.client, h.readCache, h.namespace, h.options.Issuer)
 }
 
 func (h *Handler) GetApiV1OrganizationsOrganizationIDUsers(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
