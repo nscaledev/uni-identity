@@ -40,6 +40,10 @@ var (
 
 	// ErrAmbiguousSubject identifies a subject that folds onto multiple users.
 	ErrAmbiguousSubject = fmt.Errorf("%w: subject matches more than one user", ErrResourceReference)
+
+	// ErrUserNotFound identifies a subject that names no user. It wraps
+	// ErrResourceReference for compatibility.
+	ErrUserNotFound = fmt.Errorf("%w: user does not exist", ErrResourceReference)
 )
 
 // Field indexes served by the informer cache. A List with a label selector
@@ -197,7 +201,7 @@ func (d *UserDatabase) getLegacyUser(ctx context.Context, subject string) (*unik
 	}
 
 	if index < 0 {
-		return nil, fmt.Errorf("%w: user does not exist", ErrResourceReference)
+		return nil, ErrUserNotFound
 	}
 
 	return &result.Items[index], nil

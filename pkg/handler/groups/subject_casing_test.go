@@ -30,7 +30,7 @@ import (
 )
 
 // TestUpdateGroupResolvesAUserStoredInAnotherCase pins the stored side of
-// findUserBySubject.  A request can carry the canonical form of a subject that
+// the subject lookup.  A request can carry the canonical form of a subject that
 // is stored in another case.  If the lookup misses that record, the request
 // fails with an error that says the user does not exist.
 func TestUpdateGroupResolvesAUserStoredInAnotherCase(t *testing.T) {
