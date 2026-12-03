@@ -67,6 +67,19 @@ cached object of the kind. The label lookups therefore go through the indexes: t
 user's own memberships, not the number of organizations. The organization of a membership is
 filtered after the index, in memory, from the few records the user has.
 
+A user that no record names is `ErrUserNotFound`, which wraps `ErrResourceReference`, so a caller can
+tell it from a label clash or a name that holds another subject (a plain `ErrResourceReference`) and
+from `ErrAmbiguousSubject`.
+
+A cached User name always means the same person: `users.Delete` removes only the OrganizationUser,
+no API path rewrites `Spec.Subject`, new names derive from the canonical subject, and legacy names
+are random UUIDs that are never reused. A stale cache can therefore miss a User but never name the
+wrong one, unless a User is deleted or edited outside the API (`kubectl unikorn create user` writes a
+random name). The group save in [`pkg/handler/groups`](../handler/groups/README.md) relies on this: it
+finds the User here, makes one live `Get` on a miss, and decides membership on the OrganizationUser
+read live, so it does not re-read the User: the cached User only supplies the key used to find that
+OrganizationUser. This is cache-first on purpose, unlike the live-first reads below.
+
 Records come from the cache, so they can lag a write by the watch delay. A caller that decides a
 write on a record, such as sign-in or refresh in `pkg/oauth2`, reads the canonical record live by
 name, and uses this package only to find a legacy record's key, then reads the record live itself,
