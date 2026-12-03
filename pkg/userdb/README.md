@@ -75,7 +75,9 @@ A cached User name always means the same person: `users.Delete` removes only the
 no API path rewrites `Spec.Subject`, new names derive from the canonical subject, and legacy names
 are random UUIDs that are never reused. A stale cache can therefore miss a User but never name the
 wrong one, unless a User is deleted or edited outside the API (`kubectl unikorn create user` writes a
-random name). The group save in [`pkg/handler/groups`](../handler/groups/README.md) relies on this: it
+random name). The organization user list in [`pkg/handler/users`](../handler/users/README.md) reads member Users
+by name the same way (`common.GetUserByName`). The group save in
+[`pkg/handler/groups`](../handler/groups/README.md) relies on this: it
 finds the User here, makes one live `Get` on a miss, and decides membership on the OrganizationUser
 read live, so it does not re-read the User: the cached User only supplies the key used to find that
 OrganizationUser. This is cache-first on purpose, unlike the live-first reads below.

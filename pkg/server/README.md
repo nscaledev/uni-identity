@@ -141,7 +141,7 @@ convention.
 - the API server has one synchronized informer cache. The token check, the ACL build, passport
   exchange and the organization list read only the cache, so they make no API server call. Reads
   that decide a write, and other handlers' resource reads, use the direct client, except that a
-  group save finds its members' Users in the cache; see
+  group save and the organization user list find members' Users in the cache; see
   [`pkg/oauth2`](../oauth2/README.md#readers) and [`pkg/handler`](../handler/README.md)
 - each API server replica keeps only state it can rebuild locally: its informer cache and its ACL
   cache. Authorization codes, sessions, allocation admission and quota changes are decided on
