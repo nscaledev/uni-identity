@@ -41,7 +41,9 @@ Identity has a limited **producer** surface, so the starting point matters:
 - **CRD lifecycle state is not exported by identity.** Three Kinds are reconciled
   and carry the shared core conditions — Organization, Project, OAuth2Client — but
   those conditions live only in CR status. Nothing in identity turns them into
-  metrics.
+  metrics. The one exception is the held project delete gauges (see
+  [Held project deletes](#held-project-deletes)), which count allocations, not
+  conditions.
 
 The decision taken here is to use the platform's normal Prometheus scrape path,
 and not to build a bespoke identity state exporter. Instead:
@@ -116,6 +118,32 @@ controller registry is served directly at the metrics endpoint.
   `1` only after the manager cache has synced and the controller holds its leader
   lease; build info remains `1` for the process lifetime.
 
+### Held project deletes
+
+The project controller exports two gauges for deleting projects that still
+have allocations. How and when they are read, and what a failed read does,
+are in [`pkg/controllers/metrics`](../pkg/controllers/metrics/README.md#held-project-deletes).
+
+- `unikorn_identity_project_delete_held_allocations{kind}` — `Gauge`: allocations of
+  that kind that carry the labels of a project with a deletion timestamp.
+- `unikorn_identity_project_delete_held_oldest_seconds{kind}` — `Gauge`, seconds:
+  now minus the oldest deletion timestamp among deleting projects with
+  allocations of that kind.
+
+Labels: `kind` (the allocation's resource kind, `unknown` if absent or empty),
+`service` (added by core) and `otel_scope_name` (added by the OTel exporter).
+No project or organization IDs. No series means nothing is held, or the last
+read failed. Each replica reads its own cache, so alerts use `max by (kind)`.
+
+These count the allocations of every deleting project, including one still
+held by something else (a foreign finalizer, the descendant sweep). Those
+allocations may hold the project next, but the current holder may be
+another; the project's condition message says which.
+
+Runbook: [project delete held](./runbooks/project-delete-held.md).
+
+### API server and others
+
 **API server** — no controller-runtime manager, so none of the controller metrics.
 It emits `rest_client_*` for its API server calls (writes, the reads that decide
 a write, and the read cache's list and watch), the two counters, HTTP RED
@@ -137,7 +165,8 @@ so a dashboard or alert must identify Identity through labels. Core's
 serves (see core's `docs/metrics.md`). The dashboards here select on that
 label, with `cluster`.
 
-**State / kube-state exporter (in identity)** — **absent.**
+**State / kube-state exporter (in identity)** — **absent**, apart from the
+[held project delete gauges](#held-project-deletes).
 
 **Build and readiness gauges** — each controller emits
 `unikorn_identity_controller_build_info` and

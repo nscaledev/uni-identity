@@ -39,7 +39,7 @@ In practice the workflow invokes the underlying scripts directly, but the behavi
 - create fixtures via mTLS
 - write `test/.env`
 - run the main `test/api` suite
-- fail when any spec skipped: the fixtures supply every token, so a skip means a fixture broke
+- fail when any spec skipped: the fixtures supply every token and the chart installs every role, so a skip means a fixture or the chart broke
 
 ### Manual / triggered mode
 

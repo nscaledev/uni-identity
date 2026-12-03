@@ -34,6 +34,7 @@ import (
 	"github.com/unikorn-cloud/core/pkg/provisioners/resource"
 	coreprovisioners "github.com/unikorn-cloud/core/pkg/provisioners/util"
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
+	identityconstants "github.com/unikorn-cloud/identity/pkg/constants"
 	identityprovisioners "github.com/unikorn-cloud/identity/pkg/provisioners"
 
 	corev1 "k8s.io/api/core/v1"
@@ -221,7 +222,7 @@ func (p *Provisioner) awaitAllocations(ctx context.Context, cli client.Client, p
 	for i := range allocations.Items {
 		kind := allocations.Items[i].Labels[constants.ReferencedResourceKindLabel]
 		if kind == "" {
-			kind = "unknown"
+			kind = identityconstants.UnknownResourceKind
 		}
 
 		kinds[kind]++
