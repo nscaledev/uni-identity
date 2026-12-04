@@ -18,6 +18,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -35,6 +37,8 @@ import (
 )
 
 const metricsScrapeTestProcess = "IDENTITY_METRICS_SCRAPE_TEST_PROCESS"
+
+var errStatus = errors.New("unexpected status")
 
 func TestSetupTelemetryServesLabeledCounters(t *testing.T) {
 	t.Parallel()
@@ -67,32 +71,62 @@ func scrapeMetrics(t *testing.T, options *coreoptions.CoreOptions) string {
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
+	scraped := make(chan struct{})
 	errs := make(chan error, 1)
-	go func() { errs <- options.ServeMetrics(ctx, address) }()
+
+	go func() {
+		errs <- options.RunWithMetrics(t.Context(), address, func(context.Context) error {
+			<-scraped
+
+			return nil
+		})
+	}()
 
 	var body string
 
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/metrics", nil)
+		data, err := get(t.Context(), "http://"+address+"/metrics")
 		require.NoError(c, err)
 
-		response, err := http.DefaultClient.Do(request)
-		require.NoError(c, err)
-
-		defer response.Body.Close()
-
-		data, err := io.ReadAll(response.Body)
-		require.NoError(c, err)
-		require.Equal(c, http.StatusOK, response.StatusCode)
-
-		body = string(data)
+		body = data
 	}, 5*time.Second, 50*time.Millisecond)
 
-	cancel()
-	require.NoError(t, <-errs)
+	close(scraped)
 
-	return body
+	// RunWithMetrics returns after a scrape that starts once the work has.
+	for {
+		select {
+		case err := <-errs:
+			require.NoError(t, err)
+
+			return body
+		case <-time.After(50 * time.Millisecond):
+			_, _ = get(t.Context(), "http://"+address+"/metrics")
+		}
+	}
+}
+
+func get(ctx context.Context, url string) (string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return "", err
+	}
+
+	defer response.Body.Close()
+
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return "", err
+	}
+
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%w: %d", errStatus, response.StatusCode)
+	}
+
+	return string(data), nil
 }

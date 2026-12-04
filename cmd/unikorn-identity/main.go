@@ -121,16 +121,6 @@ func start() {
 	}
 	defer closeServerMetrics(metrics, logger)
 
-	// Metrics outlive the root context, so the drain is scraped too.
-	metricsCtx, stopMetrics := context.WithCancel(context.Background())
-	defer stopMetrics()
-
-	go func() {
-		if err := s.CoreOptions.ServeMetrics(metricsCtx, ":8080"); err != nil {
-			logger.Error(err, "metrics server error")
-		}
-	}()
-
 	listener, err := net.Listen("tcp", apiServer.Addr)
 	if err != nil {
 		logger.Error(err, "failed to bind server listener")
@@ -160,7 +150,12 @@ func start() {
 
 	serve := func() error { return metrics.Serve(apiServer, listener) }
 
-	if err := server.Serve(serve, apiServer, ready, cancel, stopMetrics, sigterm.Done()); err != nil {
+	// The process exits if metrics cannot be served. After the drain, core
+	// keeps serving metrics until a final scrape.
+	err = s.CoreOptions.RunWithMetrics(sigterm, ":8080", func(ctx context.Context) error {
+		return server.Serve(ctx, apiServer, serve, ready, cancel)
+	})
+	if err != nil {
 		logger.Error(err, "server error")
 	}
 }

@@ -18,10 +18,10 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
+	"github.com/unikorn-cloud/core/pkg/options"
 	"github.com/unikorn-cloud/identity/pkg/readiness"
 )
 
@@ -30,7 +30,7 @@ import (
 const HealthListenAddress = ":6081"
 
 // lifecycle times how a replica leaves service. The chart's
-// terminationGracePeriodSeconds must cover the delay, the drain and the
+// terminationGracePeriodSeconds must cover the delay, the drain and core's
 // final scrape.
 type lifecycle struct {
 	// delay is how long the server keeps serving after it reports not ready,
@@ -40,19 +40,16 @@ type lifecycle struct {
 	// drain bounds how long in-flight requests get to finish.
 	drain time.Duration
 
-	// scrape is how long metrics stay served after the drain, so a scrape
-	// collects what the drain recorded. It exceeds the scrape interval.
-	scrape time.Duration
-
-	// sleep lets the shutdown sequence be observed without waiting in tests.
+	// sleep lets tests hold the delay open.
 	sleep func(time.Duration)
 }
 
 const (
 	shutdownDelay = 5 * time.Second
 	shutdownDrain = 10 * time.Second
-	// The platform PodMonitor uses the default 30s scrape interval.
-	shutdownScrape = 35 * time.Second
+	// finalScrape is how long core's RunWithMetrics may keep serving metrics
+	// after Serve returns, waiting for a final scrape.
+	finalScrape = 35 * time.Second
 )
 
 // NewHealthServer serves the readiness probe on /readyz.
@@ -67,72 +64,35 @@ func NewHealthServer(ready *readiness.Checker) *http.Server {
 	}
 }
 
-// Shutdowner is the part of http.Server that drains and stops it.
-type Shutdowner interface {
-	Shutdown(ctx context.Context) error
+// Serve is the work core's RunWithMetrics runs for the API server. It runs
+// serve until ctx is done, then takes the replica out of service: it reports
+// not ready, keeps serving for a delay, then drains server. It stops the
+// background work once the drain has finished, so requests in the drain still
+// read a live cache.
+func Serve(ctx context.Context, server *http.Server, serve func() error, ready *readiness.Checker, stopBackground context.CancelFunc) error {
+	l := lifecycle{delay: shutdownDelay, drain: shutdownDrain, sleep: time.Sleep}
+
+	return l.serve(ctx, server, serve, ready, stopBackground)
 }
 
-// Serve runs serve until stop closes, then takes the replica out of service
-// with server's Shutdown. It returns once the drain has finished and metrics
-// have been served for one more scrape, so the process does not exit while
-// requests are in flight or before the drain's metrics are collected.
-func Serve(serve func() error, server Shutdowner, ready *readiness.Checker, stopBackground, stopMetrics context.CancelFunc, stop <-chan struct{}) error {
-	l := lifecycle{delay: shutdownDelay, drain: shutdownDrain, scrape: shutdownScrape}
+func (l lifecycle) serve(ctx context.Context, server *http.Server, serve func() error, ready *readiness.Checker, stopBackground context.CancelFunc) error {
+	defer stopBackground()
 
-	return l.serve(serve, server, ready, stopBackground, stopMetrics, stop)
-}
-
-func (l lifecycle) serve(serve func() error, server Shutdowner, ready *readiness.Checker, stopBackground, stopMetrics context.CancelFunc, stop <-chan struct{}) error {
-	stopped := make(chan error, 1)
-	served := make(chan struct{})
-
-	defer close(served)
+	// Not stopped by ctx: the server keeps serving through the delay.
+	stopping, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
 
 	go func() {
 		select {
-		case <-stop:
-			stopped <- l.stop(ready, stopBackground, stopMetrics, server)
-		case <-served:
+		case <-ctx.Done():
+		case <-stopping.Done():
+			return
 		}
+
+		ready.Stopping()
+		l.sleep(l.delay)
+		stop()
 	}()
 
-	// Serve returns ErrServerClosed as soon as Shutdown starts, before the
-	// drain has finished.
-	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-
-	return <-stopped
-}
-
-// stop takes the replica out of service, waits for endpoint removal to
-// propagate, stops the background work, drains the server, then stops metrics
-// after the final scrape.
-func (l lifecycle) stop(ready *readiness.Checker, stopBackground, stopMetrics context.CancelFunc, server Shutdowner) error {
-	ready.Stopping()
-
-	l.wait(l.delay)
-
-	stopBackground()
-
-	ctx, cancel := context.WithTimeout(context.Background(), l.drain)
-	defer cancel()
-
-	err := server.Shutdown(ctx)
-
-	l.wait(l.scrape)
-
-	stopMetrics()
-
-	return err
-}
-
-func (l lifecycle) wait(duration time.Duration) {
-	if l.sleep != nil {
-		l.sleep(duration)
-
-		return
-	}
-
-	time.Sleep(duration)
+	return options.ServeHTTP(stopping, server, serve, l.drain)
 }
