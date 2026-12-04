@@ -5,7 +5,7 @@ metadata:
   labels:
     {{- include "unikorn.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.oauth2clientController.replicas }}
   selector:
     matchLabels:
       app: {{ .Release.Name }}-oauth2client-controller
@@ -14,6 +14,7 @@ spec:
       labels:
         app: {{ .Release.Name }}-oauth2client-controller
     spec:
+      {{- include "unikorn.topologySpread" (printf "%s-oauth2client-controller" .Release.Name) | nindent 6 }}
       containers:
       - name: {{ .Release.Name }}-oauth2client-controller
         image: {{ include "unikorn.oauth2clientControllerImage" . }}
