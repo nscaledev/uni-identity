@@ -1,0 +1,18 @@
+{
+  "component": "identity",
+  "version": "1.31.0",
+  "correlation_id": "47838643448-1",
+  "source_run": "https://github.com/nscaledev/k8s-cluster-nks/actions/runs/47838643448",
+  "run_url": "https://github.com/nscaledev/uni-identity/actions/runs/47838727860",
+  "suite_result": "success",
+  "summary": {
+    "component": "uni-identity",
+    "environment": "uat",
+    "expected_version": "1.31.0",
+    "tested_version": "v1.31.0",
+    "ref": "v1.31.0",
+    "gate_result": "passed",
+    "run_url": "https://github.com/nscaledev/uni-identity/actions/runs/47838727860",
+    "timestamp": "2026-12-07T14:11:11Z"
+  }
+}
