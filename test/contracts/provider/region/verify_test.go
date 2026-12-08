@@ -51,6 +51,7 @@ import (
 	"github.com/unikorn-cloud/core/pkg/openapi/helpers"
 	"github.com/unikorn-cloud/core/pkg/server/middleware/routeresolver"
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
+	"github.com/unikorn-cloud/identity/pkg/constants"
 	"github.com/unikorn-cloud/identity/pkg/handler"
 	"github.com/unikorn-cloud/identity/pkg/handler/common"
 	"github.com/unikorn-cloud/identity/pkg/jose"
@@ -311,6 +312,9 @@ func createRawStateHandlers(ctx context.Context, stateManager *StateManager, aut
 		StatePublicCloudOrgUser: func(setup bool, state models.ProviderState) (models.ProviderStateResponse, error) {
 			return nil, stateManager.HandlePublicCloudOrgUser(ctx, setup, state.Parameters, authenticator, issuer)
 		},
+		StatePlatformReader: func(setup bool, state models.ProviderState) (models.ProviderStateResponse, error) {
+			return nil, stateManager.HandlePlatformReader(ctx, setup, state.Parameters, authenticator, issuer)
+		},
 		StateExpiredBearer: func(setup bool, state models.ProviderState) (models.ProviderStateResponse, error) {
 			return nil, stateManager.HandleExpiredBearer(ctx, setup, state.Parameters, authenticator, issuer)
 		},
@@ -477,7 +481,12 @@ func startTestServer(_ context.Context, k8sClient client.Client, readCache clien
 	}
 
 	handlerInterface := createHandlerInterface(k8sClient, readCache, handlerOptions, jwtIssuer, authenticator)
-	router := buildRouter(schema, local.NewAuthorizer(authenticator, rbac.New(k8sClient, TestNamespace, &rbac.Options{})))
+	rbacOptions := &rbac.Options{
+		GlobalRoleBindings: rbac.GlobalRoleBindingsValue{
+			{Issuer: constants.UNISentinel, Subject: platformReaderSubject, RoleIDs: []string{platformReaderRoleID}},
+		},
+	}
+	router := buildRouter(schema, local.NewAuthorizer(authenticator, rbac.New(k8sClient, TestNamespace, rbacOptions)))
 	chiServerOptions := buildChiServerOptions(router)
 
 	openapi.HandlerWithOptions(handlerInterface, chiServerOptions)

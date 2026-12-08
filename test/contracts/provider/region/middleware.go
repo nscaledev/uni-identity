@@ -34,7 +34,8 @@ import (
 	"github.com/unikorn-cloud/identity/test/api"
 )
 
-// EnvirACLMiddleware serves /api/v1/acl for Envir's states, and /api/v1/organizations for ai-gateway's,
+// EnvirACLMiddleware serves /api/v1/acl for Envir's states, and the organization list and a single
+// organization for ai-gateway's,
 // with production authentication and RBAC in place of the mock ACL: the bearer the state issued is
 // validated and the caller's ACL computed from the groups, roles and projects it seeded. Other consumers' states set no Envir bearer, so
 // their requests keep the mock ACL.
@@ -45,8 +46,10 @@ func EnvirACLMiddleware(authorizer *local.Authorizer) func(http.Handler) http.Ha
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			endpoints := api.NewEndpoints()
 			// ai-gateway's organization list resolves the caller's user from the authenticated token,
-			// so it runs through production authentication like the ACL.
-			authenticated := r.URL.Path == endpoints.GetGlobalACL() || r.URL.Path == endpoints.ListOrganizations()
+			// and its single-organization read is allowed by the caller's RBAC, so both run through
+			// production authentication like the ACL.
+			authenticated := r.URL.Path == endpoints.GetGlobalACL() || r.URL.Path == endpoints.ListOrganizations() ||
+				isGetOrganization(r)
 
 			if !authenticated || envirBearer.get() == "" {
 				next.ServeHTTP(w, r)
@@ -148,4 +151,11 @@ func extractOrganizationID(path string) string {
 	}
 
 	return ""
+}
+
+// isGetOrganization reports whether r reads one organization: GET /api/v1/organizations/{id}.
+func isGetOrganization(r *http.Request) bool {
+	id, ok := strings.CutPrefix(r.URL.Path, api.NewEndpoints().ListOrganizations()+"/")
+
+	return r.Method == http.MethodGet && ok && id != "" && !strings.Contains(id, "/")
 }

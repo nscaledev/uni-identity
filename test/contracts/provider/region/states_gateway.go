@@ -46,8 +46,11 @@ func (sm *StateManager) HandlePublicCloudOrgUser(ctx context.Context, setup bool
 		return err
 	}
 
-	orgID := getStringParam(unwrapPactParams(params), "organizationID", defaultEnvirOrganizationID)
+	return sm.tagPublicCloud(ctx, getStringParam(unwrapPactParams(params), "organizationID", defaultEnvirOrganizationID))
+}
 
+// tagPublicCloud adds the public cloud tag to an organization a state seeded.
+func (sm *StateManager) tagPublicCloud(ctx context.Context, orgID string) error {
 	org := &unikornv1.Organization{}
 	if err := sm.client.Get(ctx, client.ObjectKey{Namespace: sm.namespace, Name: orgID}, org); err != nil {
 		return fmt.Errorf("failed to get organization %s: %w", orgID, err)
@@ -58,6 +61,65 @@ func (sm *StateManager) HandlePublicCloudOrgUser(ctx context.Context, setup bool
 	if err := sm.client.Update(ctx, org); err != nil {
 		return fmt.Errorf("failed to tag organization %s: %w", orgID, err)
 	}
+
+	return nil
+}
+
+// StatePlatformReader is named by the ai-gateway consumer pact. A caller with global organization read
+// gets every organization from the organization list, which exceeds ai-gateway's response limit, so
+// ai-gateway reads the requested organization alone and admits the caller through its public cloud tag.
+const StatePlatformReader = "the bearer belongs to a platform reader and the organization is a public cloud organization"
+
+// The verifier's RBAC options bind platformReaderSubject to platformReaderRoleID at global scope, as a
+// deployment binds staff to platform-reader with --global-role-binding. The role carries only the
+// scope the organization read needs.
+const (
+	platformReaderSubject = "platform-reader@example.com"
+	platformReaderUserID  = "9c2e4a6b-8d0f-4b1a-a3c5-e7f9b1d3c5a7"
+	platformReaderRoleID  = "contract-platform-reader"
+)
+
+// HandlePlatformReader seeds a public cloud organization and a user bearer that reads it through its
+// global role binding alone: the user is not a member, so organization-scoped RBAC would refuse it.
+func (sm *StateManager) HandlePlatformReader(ctx context.Context, setup bool, params map[string]any, authenticator *oauth2.Authenticator, issuer common.IssuerValue) error {
+	orgID := getStringParam(unwrapPactParams(params), "organizationID", defaultEnvirOrganizationID)
+
+	if !setup {
+		envirBearer.set("")
+
+		if err := sm.deleteRole(ctx, platformReaderRoleID); err != nil {
+			return err
+		}
+
+		return sm.cleanupUserBearer(ctx, orgID, platformReaderUserID)
+	}
+
+	if err := sm.cleanupUserBearer(ctx, orgID, platformReaderUserID); err != nil {
+		return err
+	}
+
+	if err := sm.setupOrganization(ctx, orgID); err != nil {
+		return err
+	}
+
+	if err := sm.tagPublicCloud(ctx, orgID); err != nil {
+		return err
+	}
+
+	scopes := unikornv1.RoleScopes{
+		Global: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: []unikornv1.Operation{unikornv1.Read}}},
+	}
+
+	if err := sm.createRole(ctx, platformReaderRoleID, scopes); err != nil {
+		return err
+	}
+
+	token, err := sm.createUserSession(ctx, platformReaderUserID, platformReaderSubject, authenticator, issuer)
+	if err != nil {
+		return err
+	}
+
+	envirBearer.set(token)
 
 	return nil
 }
