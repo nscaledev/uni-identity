@@ -34,21 +34,16 @@ import (
 	"github.com/unikorn-cloud/identity/test/api"
 )
 
-// EnvirACLMiddleware serves /api/v1/acl for Envir's states, and /api/v1/organizations for ai-gateway's,
-// with production authentication and RBAC in place of the mock ACL: the bearer the state issued is
-// validated and the caller's ACL computed from the groups, roles and projects it seeded. Other consumers' states set no Envir bearer, so
-// their requests keep the mock ACL.
+// EnvirACLMiddleware replaces the mock ACL with production authentication and RBAC on the routes
+// matched by isAuthenticatedRoute, when an Envir or ai-gateway state has issued a bearer. It validates
+// the bearer and computes the caller's ACL from the groups, roles, projects and global role bindings
+// the state seeded. Other consumers' states issue no bearer, so their requests keep the mock ACL.
 func EnvirACLMiddleware(authorizer *local.Authorizer) func(http.Handler) http.Handler {
 	scheme := &openapi3.SecurityScheme{Type: "oauth2"}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			endpoints := api.NewEndpoints()
-			// ai-gateway's organization list resolves the caller's user from the authenticated token,
-			// so it runs through production authentication like the ACL.
-			authenticated := r.URL.Path == endpoints.GetGlobalACL() || r.URL.Path == endpoints.ListOrganizations()
-
-			if !authenticated || envirBearer.get() == "" {
+			if !isAuthenticatedRoute(r) || envirBearer.get() == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -64,7 +59,9 @@ func EnvirACLMiddleware(authorizer *local.Authorizer) func(http.Handler) http.Ha
 
 			ctx := authorization.NewContext(r.Context(), info)
 
-			acl, err := authorizer.GetACL(ctx, "")
+			// As in production, scope the ACL to the organization in the path. The ACL and list
+			// routes have none, so the ID is empty.
+			acl, err := authorizer.GetACL(ctx, extractOrganizationID(r.URL.Path))
 			if err != nil {
 				errors.HandleError(w, r, err)
 				return
@@ -138,7 +135,7 @@ func MockACLMiddleware(_ []string) func(http.Handler) http.Handler {
 }
 
 // extractOrganizationID extracts the organization ID from the request path.
-// Expected pattern: /api/v1/organizations/{orgID}/...
+// Expected pattern: /api/v1/organizations/{orgID}, with or without a nested path after it.
 func extractOrganizationID(path string) string {
 	parts := strings.Split(path, "/")
 	for i, part := range parts {
@@ -148,4 +145,22 @@ func extractOrganizationID(path string) string {
 	}
 
 	return ""
+}
+
+// isAuthenticatedRoute reports whether r is a route that Envir's or ai-gateway's states test with
+// production authentication and RBAC:
+//   - Envir's /api/v1/acl
+//   - ai-gateway's organization list, which looks up the caller's user from the token
+//   - ai-gateway's read of a single organization, which the caller's RBAC must allow
+func isAuthenticatedRoute(r *http.Request) bool {
+	endpoints := api.NewEndpoints()
+
+	return r.URL.Path == endpoints.GetGlobalACL() || r.URL.Path == endpoints.ListOrganizations() || isGetOrganization(r)
+}
+
+// isGetOrganization reports whether r is GET /api/v1/organizations/{id}.
+func isGetOrganization(r *http.Request) bool {
+	id, ok := strings.CutPrefix(r.URL.Path, api.NewEndpoints().ListOrganizations()+"/")
+
+	return r.Method == http.MethodGet && ok && id != "" && !strings.Contains(id, "/")
 }
