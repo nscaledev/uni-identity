@@ -28,131 +28,81 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/readiness"
 )
 
-// recordingServer notes what had already happened when Shutdown was called.
-type recordingServer struct {
-	t          *testing.T
-	ready      *readiness.Checker
-	background context.Context //nolint:containedctx // the test observes the context's state.
-	metrics    context.Context //nolint:containedctx // the test observes the context's state.
-	shutdown   chan<- struct{}
-	drained    bool
-}
-
-func (s *recordingServer) Shutdown(ctx context.Context) error {
-	require.ErrorIs(s.t, s.ready.Check(ctx), readiness.ErrStopping, "readiness fails before the drain")
-	require.ErrorIs(s.t, s.background.Err(), context.Canceled, "background work stops before the drain")
-	require.NoError(s.t, s.metrics.Err(), "metrics are served during the drain")
-
-	_, bounded := ctx.Deadline()
-	require.True(s.t, bounded, "the drain is bounded")
-
-	s.drained = true
-	if s.shutdown != nil {
-		close(s.shutdown)
+// get returns the response status, or 0 if the request failed.
+func get(ctx context.Context, url string) int {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0
 	}
 
-	return nil
-}
-
-func TestStopFailsReadinessThenStopsBackgroundThenDrainsThenStopsMetrics(t *testing.T) {
-	t.Parallel()
-
-	ready := readiness.New()
-	background, stopBackground := context.WithCancel(t.Context())
-	metrics, stopMetrics := context.WithCancel(t.Context())
-	server := &recordingServer{t: t, ready: ready, background: background, metrics: metrics}
-	l := lifecycle{delay: time.Millisecond, drain: time.Second, scrape: time.Millisecond}
-
-	require.NoError(t, l.stop(ready, stopBackground, stopMetrics, server))
-	require.True(t, server.drained)
-	require.ErrorIs(t, metrics.Err(), context.Canceled, "metrics stop after the drain")
-}
-
-func TestStopServesMetricsThroughTheFinalScrape(t *testing.T) {
-	t.Parallel()
-
-	ready := readiness.New()
-	background, stopBackground := context.WithCancel(t.Context())
-	metrics, stopMetrics := context.WithCancel(t.Context())
-	shutdown := make(chan struct{})
-	scrapeStarted := make(chan struct{})
-	releaseScrape := make(chan struct{})
-	server := &recordingServer{t: t, ready: ready, background: background, metrics: metrics, shutdown: shutdown}
-	l := lifecycle{
-		drain:  time.Second,
-		scrape: time.Second,
-		sleep: func(duration time.Duration) {
-			if duration == time.Second {
-				close(scrapeStarted)
-				<-releaseScrape
-			}
-		},
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return 0
 	}
 
-	stopped := make(chan error, 1)
-	go func() { stopped <- l.stop(ready, stopBackground, stopMetrics, server) }()
+	response.Body.Close()
 
-	<-shutdown
-	<-scrapeStarted
-	require.NoError(t, metrics.Err(), "metrics stay served until the final scrape completes")
-
-	close(releaseScrape)
-	require.NoError(t, <-stopped)
-	require.ErrorIs(t, metrics.Err(), context.Canceled)
+	return response.StatusCode
 }
 
-// TestServeReturnsAfterTheDrain checks that Serve waits for an in-flight
-// request, not just for the listener to close.
-func TestServeReturnsAfterTheDrain(t *testing.T) {
+// TestServeLeavesServiceInOrder checks that once stopped, Serve reports not
+// ready while still serving, then drains, and stops the background work only
+// after the drain.
+func TestServeLeavesServiceInOrder(t *testing.T) {
 	t.Parallel()
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
 
-	server := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			close(entered)
-			<-release
-			w.WriteHeader(http.StatusNoContent)
-		}),
-		ReadHeaderTimeout: time.Second,
-	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/held", func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	stop := make(chan struct{})
-	l := lifecycle{delay: time.Millisecond, drain: 5 * time.Second, scrape: time.Millisecond}
+	url := "http://" + listener.Addr().String()
+
+	delayed := make(chan struct{})
+	endDelay := make(chan struct{})
+	l := lifecycle{
+		drain: 5 * time.Second,
+		sleep: func(time.Duration) {
+			close(delayed)
+			<-endDelay
+		},
+	}
+
+	ready := readiness.New()
+	background, stopBackground := context.WithCancel(t.Context())
+	ctx, stop := context.WithCancel(t.Context())
 
 	served := make(chan error, 1)
 
 	go func() {
-		served <- l.serve(func() error { return server.Serve(listener) }, server, readiness.New(), func() {}, func() {}, stop)
+		served <- l.serve(ctx, server, func() error { return server.Serve(listener) }, ready, stopBackground)
 	}()
 
-	responded := make(chan int, 1)
+	held := make(chan int, 1)
 
-	go func() {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String(), nil)
-		if err != nil {
-			responded <- 0
-
-			return
-		}
-
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			responded <- 0
-
-			return
-		}
-
-		response.Body.Close()
-		responded <- response.StatusCode
-	}()
+	go func() { held <- get(t.Context(), url+"/held") }()
 
 	<-entered
-	close(stop)
+	stop()
+	<-delayed
+
+	require.ErrorIs(t, ready.Check(t.Context()), readiness.ErrStopping, "readiness fails first")
+	require.Equal(t, http.StatusNoContent, get(t.Context(), url), "new requests are served during the delay")
+
+	close(endDelay)
 
 	select {
 	case <-served:
@@ -160,10 +110,13 @@ func TestServeReturnsAfterTheDrain(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
+	require.NoError(t, background.Err(), "background work runs during the drain")
+
 	close(release)
 
-	require.Equal(t, http.StatusNoContent, <-responded)
+	require.Equal(t, http.StatusNoContent, <-held)
 	require.NoError(t, <-served)
+	require.ErrorIs(t, background.Err(), context.Canceled, "background work stops after the drain")
 }
 
 // TestShutdownFitsTheGracePeriod guards the chart's
@@ -171,5 +124,5 @@ func TestServeReturnsAfterTheDrain(t *testing.T) {
 func TestShutdownFitsTheGracePeriod(t *testing.T) {
 	t.Parallel()
 
-	require.Less(t, shutdownDelay+shutdownDrain+shutdownScrape, 60*time.Second)
+	require.Less(t, shutdownDelay+shutdownDrain+finalScrape, 60*time.Second)
 }
