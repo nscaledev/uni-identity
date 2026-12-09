@@ -158,6 +158,9 @@ listener.
 its `_count` serves as the request counter) and
 `http_server_active_requests{route,method}`. Requests that match no OpenAPI
 route are recorded under `route="unmatched"`, and are not counted as active.
+`IdentityAPIErrors` and `IdentityAPISlow` alert on it (rules in
+`k8s-deploy-unikorn`). Runbook:
+[identity API errors](./runbooks/identity-api-errors.md).
 
 **Metric naming.** The RED and readiness families use platform-generic names,
 so a dashboard or alert must identify Identity through labels. Core's
