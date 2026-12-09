@@ -69,10 +69,11 @@ const (
 	serviceAccountTokenLifetime = time.Hour
 )
 
-// envirBearer is the token an Envir state issued; the request filter presents it in place of the
-// pact's example bearer on userinfo and /api/v1/acl, and its presence routes /api/v1/acl through
-// production authentication and RBAC rather than the mock ACL. Each state sets it on setup and
-// clears it on teardown; verification is serial (-p 1), so one value is enough.
+// envirBearer is the token issued by an Envir or ai-gateway state. The request filter sends it in
+// place of the pact's example bearer on userinfo and the routes matched by isAuthenticatedRoute. While
+// it is set, EnvirACLMiddleware applies production authentication and RBAC to those routes instead of
+// the mock ACL. Each state sets it on setup and clears it on teardown. Verification runs one
+// interaction at a time, so one value is enough.
 //
 //nolint:gochecknoglobals
 var envirBearer = &bearerState{}
