@@ -5,7 +5,7 @@ metadata:
   labels:
     {{- include "unikorn.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.organizationController.replicas }}
   selector:
     matchLabels:
       app: {{ .Release.Name }}-organization-controller
@@ -14,6 +14,7 @@ spec:
       labels:
         app: {{ .Release.Name }}-organization-controller
     spec:
+      {{- include "unikorn.topologySpread" (printf "%s-organization-controller" .Release.Name) | nindent 6 }}
       containers:
       - name: {{ .Release.Name }}-organization-controller
         image: {{ include "unikorn.organizationControllerImage" . }}
