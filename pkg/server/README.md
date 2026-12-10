@@ -66,7 +66,10 @@ The reasons matter:
   cover organization Lease cleanup and the response write. The server refuses to start if the
   deadline is shorter than an organization Lease takeover plus its critical section (see
   [`pkg/handler/allocations`](../handler/allocations/README.md)).
-- OpenTelemetry must run first so trace context exists before anything else happens.
+- OpenTelemetry must run first so trace context exists before anything else happens. What it
+  traces is defined in core's middleware README (see Related Documentation). It shares the
+  route resolver instance with the resolver stage, which reuses only a route that instance
+  stashed, so a routed request is resolved once.
 - Logging must run early so even requests that fail before deep routing or service-specific
   middleware still get captured, and so those logs can include the trace context established
   earlier.
