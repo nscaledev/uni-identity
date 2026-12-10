@@ -370,8 +370,10 @@ Every panel query is checked against its producer contract (see Testing).
   batch exporter attaches only when `--otlp-endpoint` is set; the sampler defaults
   to `NeverSample`, so even with an endpoint configured **nothing is sampled until
   the ratio is raised above zero**. The only span producer is the HTTP server
-  middleware (one server span per inbound request); identity's handlers, oauth2
-  code, and reconcilers create no spans. Identity emits HTTP server-request spans
+  middleware (one server span per inbound request that resolves to an OpenAPI
+  route, named `METHOD /route/template`; probes and scanners pass through
+  untraced); identity's handlers, oauth2 code, and reconcilers create no spans.
+  Identity emits HTTP server-request spans
   **only when both `--otlp-endpoint` is set and the sampling ratio is greater than
   zero**, and it does not trace reconcile flows. This is **not** distributed
   tracing.

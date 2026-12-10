@@ -118,6 +118,8 @@ func (s *Server) SetupLogging() {
 //   - The request deadline comes first so it bounds everything else.
 //   - OpenTelemetry middleware optionally transmits spans over OTLP, but also
 //     establishes a trace ID that is used to correlate logs with user issues.
+//     It traces only requests that resolve to a route, so probes and scanners
+//     pass through untraced for the route resolver to reject.
 //   - Logging ensures at least all errors are captured by logging telemetry and we
 //     can trigger alerts based on them.
 //   - Metrics records every request, so it goes before the route resolver,
@@ -139,12 +141,17 @@ func (s *Server) newRouterWithMeter(schema *helpers.Schema, meter metric.Meter) 
 		return nil, err
 	}
 
+	// One resolver serves both middlewares: tracing resolves the route to decide
+	// whether to trace and names the span after it, and the route resolver only
+	// trusts a route stashed by the instance it is.
+	resolver := routeresolver.New(schema)
+
 	router := chi.NewRouter()
 	router.Use(requestDeadline)
-	router.Use(opentelemetry.New(constants.Application, constants.Version).Middleware)
+	router.Use(opentelemetry.New(constants.Application, constants.Version, resolver).Middleware)
 	router.Use(logging.New().Middleware)
 	router.Use(metrics.Middleware)
-	router.Use(routeresolver.New(schema).Middleware)
+	router.Use(resolver.Middleware)
 	router.Use(cors.New(&s.CORSOptions).Middleware)
 	router.NotFound(http.HandlerFunc(handler.NotFound))
 	router.MethodNotAllowed(http.HandlerFunc(handler.MethodNotAllowed))
