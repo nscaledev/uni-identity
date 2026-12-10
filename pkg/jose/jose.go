@@ -19,6 +19,7 @@ limitations under the License.
 package jose
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/aes"
@@ -81,12 +82,28 @@ type Options struct {
 	// RotationPeriod is used to tweak the period for certificate rotation
 	// detection.
 	RotationPeriod time.Duration
+
+	// LeaseDuration, RenewDeadline and RetryPeriod configure the election
+	// for the signing key Lease, with the meanings client-go gives them.
+	// A zero value takes the default.
+	LeaseDuration time.Duration
+	RenewDeadline time.Duration
+	RetryPeriod   time.Duration
 }
+
+const (
+	DefaultLeaseDuration = 15 * time.Second
+	DefaultRenewDeadline = 10 * time.Second
+	DefaultRetryPeriod   = 2 * time.Second
+)
 
 // AddFlags registers flags with the provided flag set.
 func (o *Options) AddFlags(f *pflag.FlagSet) {
 	f.StringVar(&o.IssuerSecretName, "jose-tls-secret", "", "TLS sgning key used for JWS/JWE.")
 	f.DurationVar(&o.RotationPeriod, "jose-tls-rotation-period", time.Minute, "How often to poll for signing key updates")
+	f.DurationVar(&o.LeaseDuration, "jose-lease-duration", DefaultLeaseDuration, "How long a lost signing key Lease stays held before another replica may take it")
+	f.DurationVar(&o.RenewDeadline, "jose-lease-renew-deadline", DefaultRenewDeadline, "How long the leader keeps trying to renew the signing key Lease before giving it up")
+	f.DurationVar(&o.RetryPeriod, "jose-lease-retry-period", DefaultRetryPeriod, "How often a replica tries to acquire or renew the signing key Lease")
 }
 
 // JWTIssuer is in charge of API token issue and verification.
@@ -187,9 +204,9 @@ func (i *JWTIssuer) Run(ctx context.Context, coordinationClientGetter Coordinati
 
 	lec := leaderelection.LeaderElectionConfig{
 		Lock:          lock,
-		LeaseDuration: 15 * time.Second,
-		RenewDeadline: 10 * time.Second,
-		RetryPeriod:   2 * time.Second,
+		LeaseDuration: cmp.Or(i.options.LeaseDuration, DefaultLeaseDuration),
+		RenewDeadline: cmp.Or(i.options.RenewDeadline, DefaultRenewDeadline),
+		RetryPeriod:   cmp.Or(i.options.RetryPeriod, DefaultRetryPeriod),
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: i.StartLeading,
 			OnStoppedLeading: i.StopLeading,
@@ -201,7 +218,22 @@ func (i *JWTIssuer) Run(ctx context.Context, coordinationClientGetter Coordinati
 		return err
 	}
 
-	go elector.Run(ctx)
+	// The elector returns once it loses the Lease, so stand again until
+	// shutdown: otherwise a replica that lost it once never rotates keys
+	// again, and after every replica has lost it nobody does.
+	go func() {
+		log := log.FromContext(ctx)
+
+		for {
+			elector.Run(ctx)
+
+			if ctx.Err() != nil {
+				return
+			}
+
+			log.Info("lost the JOSE signing key lease, rejoining the election")
+		}
+	}()
 
 	return nil
 }
