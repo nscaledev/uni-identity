@@ -51,6 +51,7 @@ import (
 	"github.com/unikorn-cloud/core/pkg/openapi/helpers"
 	"github.com/unikorn-cloud/core/pkg/server/middleware/routeresolver"
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
+	"github.com/unikorn-cloud/identity/pkg/constants"
 	"github.com/unikorn-cloud/identity/pkg/handler"
 	"github.com/unikorn-cloud/identity/pkg/handler/common"
 	"github.com/unikorn-cloud/identity/pkg/jose"
@@ -311,6 +312,9 @@ func createRawStateHandlers(ctx context.Context, stateManager *StateManager, aut
 		StatePublicCloudOrgUser: func(setup bool, state models.ProviderState) (models.ProviderStateResponse, error) {
 			return nil, stateManager.HandlePublicCloudOrgUser(ctx, setup, state.Parameters, authenticator, issuer)
 		},
+		StatePlatformReader: func(setup bool, state models.ProviderState) (models.ProviderStateResponse, error) {
+			return nil, stateManager.HandlePlatformReader(ctx, setup, state.Parameters, authenticator, issuer)
+		},
 		StateExpiredBearer: func(setup bool, state models.ProviderState) (models.ProviderStateResponse, error) {
 			return nil, stateManager.HandleExpiredBearer(ctx, setup, state.Parameters, authenticator, issuer)
 		},
@@ -345,34 +349,36 @@ func buildHandlerOptions(serverURL string) *handler.Options {
 	return options
 }
 
-// envirExampleBearer is the bearer Envir's and ai-gateway's pacts send on userinfo, the ACL and the
-// organization list; it is never a token.
+// envirExampleBearer is the placeholder bearer that Envir's and ai-gateway's pacts send to userinfo
+// and the routes matched by isAuthenticatedRoute. It is not a real token.
 const envirExampleBearer = "Bearer user-access-token" //nolint:gosec // the pact's placeholder, not a credential
 
-// envirRequestFilter does what sits in front of uni-identity in production for Envir's requests:
-// it presents the token the provider state issued on userinfo, the ACL and the organization list, and on a
-// client_credentials grant it adds the client certificate headers the ingress forwards after
-// verifying Envir's mTLS certificate. The token endpoint looks up no registered client: production
-// trusts the ingress's verification and takes the subject from the certificate's common name.
+// envirRequestFilter does what sits in front of uni-identity in production for Envir's and
+// ai-gateway's requests. On userinfo and the routes matched by isAuthenticatedRoute, it replaces the
+// bearer with the token the provider state issued. On a client_credentials grant, it adds the client
+// certificate headers that the ingress forwards after verifying Envir's mTLS certificate. The token
+// endpoint looks up no registered client: production trusts the ingress's verification and takes the
+// subject from the certificate's common name.
 func envirRequestFilter(next http.Handler) http.Handler {
 	endpoints := api.NewEndpoints()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case endpoints.GetUserinfo(), endpoints.GetGlobalACL(), endpoints.ListOrganizations():
+		switch {
+		case r.URL.Path == endpoints.GetUserinfo(), isAuthenticatedRoute(r):
 			bearer := envirBearer.get()
 			if bearer == "" && r.Header.Get("Authorization") == envirExampleBearer {
-				// No Envir state issued a token, so the state didn't run; fail rather than let the
-				// example bearer's rejection stand in for the interaction's real outcome.
-				http.Error(w, "no Envir provider state issued a bearer", http.StatusInternalServerError)
+				// No state issued a token, so the state didn't run. Fail here, otherwise the example
+				// bearer would be rejected and the interaction could pass or fail for the wrong reason.
+				http.Error(w, "no provider state issued a bearer", http.StatusInternalServerError)
 
 				return
 			}
 
-			if bearer != "" {
+			// Leave a request that sent no header without one, so production authentication rejects it.
+			if bearer != "" && r.Header.Get("Authorization") != "" {
 				r.Header.Set("Authorization", "Bearer "+bearer)
 			}
-		case endpoints.Token():
+		case r.URL.Path == endpoints.Token():
 			if isClientCredentialsGrant(r) {
 				r.Header.Set("Ssl-Client-Cert", envirClientCertificate())
 				r.Header.Set("Ssl-Client-Verify", "SUCCESS")
@@ -400,8 +406,9 @@ func isClientCredentialsGrant(r *http.Request) bool {
 // createHandlerInterface creates the handler interface with minimal dependencies for contract testing.
 func createHandlerInterface(k8sClient client.Client, readCache client.Reader, handlerOptions *handler.Options, jwtIssuer *jose.JWTIssuer, authenticator *oauth2.Authenticator) openapi.ServerInterface {
 	// The issuer and authenticator are real, so service account creation, the token endpoint,
-	// userinfo and JWKS run as in production; the handlers' RBAC stays nil because
-	// MockACLMiddleware, or EnvirACLMiddleware for Envir's /api/v1/acl, provides the ACL.
+	// userinfo and JWKS run as in production. The handlers get no RBAC because the ACL comes from
+	// MockACLMiddleware, or from EnvirACLMiddleware on the routes matched by isAuthenticatedRoute
+	// when a state has issued a bearer.
 	handlerInterface, err := handler.New(
 		k8sClient,
 		readCache,
@@ -410,7 +417,7 @@ func createHandlerInterface(k8sClient client.Client, readCache client.Reader, ha
 		authenticator,
 		// ai-gateway's organization list finds the caller's user here.
 		userdb.NewUserDatabase(readCache, TestNamespace),
-		nil, // RBAC not used in contract tests - MockACLMiddleware handles authorization
+		nil, // no RBAC: the middleware provides the ACL
 		handlerOptions,
 	)
 	if err != nil {
@@ -468,8 +475,9 @@ func startServerAsync(httpServer *http.Server) {
 }
 
 // startTestServer creates and starts a test instance of the identity server.
-// Note: This is a simplified version for contract testing that uses MockACLMiddleware
-// to bypass RBAC checks, reducing setup complexity and potential failure points.
+// It is simplified for contract testing: MockACLMiddleware bypasses RBAC checks, except where
+// EnvirACLMiddleware applies production RBAC. That is on the routes matched by isAuthenticatedRoute,
+// when a state has issued a bearer.
 func startTestServer(_ context.Context, k8sClient client.Client, readCache client.Reader, handlerOptions *handler.Options, jwtIssuer *jose.JWTIssuer, authenticator *oauth2.Authenticator, listenAddr string) *http.Server {
 	schema, err := helpers.NewSchema(openapi.GetSwagger)
 	if err != nil {
@@ -477,7 +485,12 @@ func startTestServer(_ context.Context, k8sClient client.Client, readCache clien
 	}
 
 	handlerInterface := createHandlerInterface(k8sClient, readCache, handlerOptions, jwtIssuer, authenticator)
-	router := buildRouter(schema, local.NewAuthorizer(authenticator, rbac.New(k8sClient, TestNamespace, &rbac.Options{})))
+	rbacOptions := &rbac.Options{
+		GlobalRoleBindings: rbac.GlobalRoleBindingsValue{
+			{Issuer: constants.UNISentinel, Subject: platformReaderSubject, RoleIDs: []string{platformReaderRoleID}},
+		},
+	}
+	router := buildRouter(schema, local.NewAuthorizer(authenticator, rbac.New(k8sClient, TestNamespace, rbacOptions)))
 	chiServerOptions := buildChiServerOptions(router)
 
 	openapi.HandlerWithOptions(handlerInterface, chiServerOptions)
