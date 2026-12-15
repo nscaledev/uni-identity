@@ -72,6 +72,8 @@ const (
 	validatedBodyURL = "https://localhost/token"
 	// requiredParameterURL is a URL with a required query parameter.
 	requiredParameterURL = "https://localhost/search"
+	// publicURL is a URL that requires no authentication.
+	publicURL = "https://localhost/public"
 	// secretToken is a sentinel to track credentials in the request body
 	// leaking back out again.
 	secretToken = "not-for-your-eyes"

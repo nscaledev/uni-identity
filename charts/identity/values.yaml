@@ -254,8 +254,8 @@ globalGroupRoleBindings: []
 # relaying service. Identity honours a relayed certificate only from a direct
 # caller on this list, and only when the client CA verifies the relayed
 # certificate. A relay header that holds the caller's own certificate is a
-# direct call. Each other relayed certificate gets 401. An empty list lets no
-# caller relay. Names are matched exactly.
+# direct call. Identity refuses each other relayed certificate. An empty list
+# lets no caller relay. Names are matched exactly.
 clientCertificateRelayers:
 - unikorn-region
 - unikorn-kubernetes

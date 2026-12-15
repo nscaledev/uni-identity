@@ -20,6 +20,10 @@ import (
 	"net/http"
 )
 
+// ErrClientCA lets the tests check that a refusal logs a client CA file that is not
+// usable.
+var ErrClientCA = errClientCA
+
 // ClientCertificate gives the tests the error of the relay rules, which holds the
 // cause that the response does not show.
 func (v *Validator) ClientCertificate(r *http.Request) (string, error) {

@@ -172,23 +172,43 @@ func TestClientCertificateRelaySystemAccount(t *testing.T) {
 	ca := newTestCA(t)
 	validUntil := time.Now().Add(time.Hour)
 
-	c := gomock.NewController(t)
-	authorizer := mock.NewMockAuthorizer(c)
-	authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(&identityapi.Acl{}, nil)
+	tests := []struct {
+		name   string
+		usages []x509.ExtKeyUsage
+	}{
+		{
+			name:   "client authentication usage",
+			usages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		},
+		{
+			// cert-manager issues the service certificates with no extended key usage.
+			name: "no extended key usage",
+		},
+	}
 
-	h := &handler{}
-	m := getMuxWithOptions(t, relayOptions(writeCAFile(t, ca.certificatePEM()), relayerCN), authorizer, h)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
-	setDirectCertificate(r, ca.issue(t, relayerCN, validUntil))
-	r.Header.Set(authorization.ClientCertificateHeader, ca.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth))
-	addPrincipalHeader(t, r)
+			c := gomock.NewController(t)
+			authorizer := mock.NewMockAuthorizer(c)
+			authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(&identityapi.Acl{}, nil)
 
-	w := httptest.NewRecorder()
-	m.ServeHTTP(w, r)
+			h := &handler{}
+			m := getMuxWithOptions(t, relayOptions(writeCAFile(t, ca.certificatePEM()), relayerCN), authorizer, h)
 
-	require.Equal(t, http.StatusOK, w.Result().StatusCode)
-	h.validate(t, relayedCN, "")
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
+			setDirectCertificate(r, ca.issue(t, relayerCN, validUntil))
+			r.Header.Set(authorization.ClientCertificateHeader, ca.issue(t, relayedCN, validUntil, test.usages...))
+			addPrincipalHeader(t, r)
+
+			w := httptest.NewRecorder()
+			m.ServeHTTP(w, r)
+
+			require.Equal(t, http.StatusOK, w.Result().StatusCode)
+			h.validate(t, relayedCN, "")
+		})
+	}
 }
 
 func TestClientCertificateRelayBoundToken(t *testing.T) {
@@ -574,7 +594,7 @@ func TestClientCertificateRelayRefusedOnEveryRoute(t *testing.T) {
 	}{
 		{
 			name: "route without authentication",
-			url:  "https://localhost/public",
+			url:  publicURL,
 		},
 		{
 			name: "request that fails OpenAPI validation",
@@ -609,18 +629,64 @@ func TestClientCertificateRelayRefusalKeepsCause(t *testing.T) {
 	ca := newTestCA(t)
 	validUntil := time.Now().Add(time.Hour)
 
-	options := relayOptions(filepath.Join(t.TempDir(), "absent.crt"), relayerCN)
+	tests := []struct {
+		name   string
+		caFile string
+		cause  error
+	}{
+		{
+			name:   "no path",
+			caFile: "",
+			cause:  openapi.ErrClientCA,
+		},
+		{
+			name:   "absent file",
+			caFile: filepath.Join(t.TempDir(), "absent.crt"),
+			cause:  os.ErrNotExist,
+		},
+		{
+			name:   "file with no certificate",
+			caFile: writeCAFile(t, []byte("not a certificate")),
+			cause:  openapi.ErrClientCA,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			options := relayOptions(test.caFile, relayerCN)
+			options.ACLCacheSize = 1
+
+			validator := openapi.NewValidator(options, mock.NewMockAuthorizer(gomock.NewController(t)))
+
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
+			setDirectCertificate(r, ca.issue(t, relayerCN, validUntil))
+			r.Header.Set(authorization.ClientCertificateHeader, ca.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth))
+
+			_, err := validator.ClientCertificate(r)
+			require.True(t, errors.IsAccessDenied(err))
+			require.ErrorIs(t, err, openapi.ErrClientCA)
+			require.ErrorIs(t, err, test.cause)
+		})
+	}
+}
+
+func TestClientCertificateNoRelayHeaderUnparsedCertificate(t *testing.T) {
+	t.Parallel()
+
+	options := relayOptions("")
 	options.ACLCacheSize = 1
 
 	validator := openapi.NewValidator(options, mock.NewMockAuthorizer(gomock.NewController(t)))
 
+	// With no relay header, the reader does not parse the direct certificate.
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
-	setDirectCertificate(r, ca.issue(t, relayerCN, validUntil))
-	r.Header.Set(authorization.ClientCertificateHeader, ca.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth))
+	setDirectCertificate(r, "not-a-certificate")
 
-	_, err := validator.ClientCertificate(r)
-	require.True(t, errors.IsAccessDenied(err))
-	require.ErrorIs(t, err, os.ErrNotExist)
+	certificate, err := validator.ClientCertificate(r)
+	require.NoError(t, err)
+	require.Equal(t, "not-a-certificate", certificate)
 }
 
 func TestClientCertificateRelayCAFileChanges(t *testing.T) {
