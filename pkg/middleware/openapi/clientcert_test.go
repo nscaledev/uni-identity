@@ -47,6 +47,7 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/middleware/openapi"
 	"github.com/unikorn-cloud/identity/pkg/middleware/openapi/mock"
 	identityapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/util"
 )
 
 const (
@@ -276,6 +277,14 @@ func TestClientCertificateRelayRefused(t *testing.T) {
 			direct:  ca.issue(t, outsiderCN, validUntil),
 			relayed: relayed,
 			bearer:  true,
+			reason:  "caller is not a client certificate relayer",
+		},
+		{
+			// Rule 6 applies before rule 7, so the reason does not show the CA check.
+			name:    "direct caller not on the list with a relayed certificate from another CA",
+			options: relayOptions(caFile, relayerCN),
+			direct:  ca.issue(t, outsiderCN, validUntil),
+			relayed: otherCA.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth),
 			reason:  "caller is not a client certificate relayer",
 		},
 		{
@@ -668,6 +677,63 @@ func TestClientCertificateRelayRefusalKeepsCause(t *testing.T) {
 			require.True(t, errors.IsAccessDenied(err))
 			require.ErrorIs(t, err, openapi.ErrClientCA)
 			require.ErrorIs(t, err, test.cause)
+		})
+	}
+}
+
+func TestClientCertificateRelayRefusalKeepsCertificateCause(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	validUntil := time.Now().Add(time.Hour)
+	relayer := ca.issue(t, relayerCN, validUntil)
+	relayed := ca.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth)
+
+	tests := []struct {
+		name     string
+		direct   string
+		verified bool
+		relayed  string
+	}{
+		{
+			name:    "direct certificate that the ingress did not verify",
+			direct:  relayer,
+			relayed: relayed,
+		},
+		{
+			name:     "direct certificate does not parse",
+			direct:   "cat",
+			verified: true,
+			relayed:  relayed,
+		},
+		{
+			name:     "relayed certificate does not parse",
+			direct:   relayer,
+			verified: true,
+			relayed:  "cat",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			options := relayOptions(writeCAFile(t, ca.certificatePEM()), relayerCN)
+			options.ACLCacheSize = 1
+
+			validator := openapi.NewValidator(options, mock.NewMockAuthorizer(gomock.NewController(t)))
+
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
+			r.Header.Set("Ssl-Client-Cert", test.direct)
+
+			if test.verified {
+				r.Header.Set("Ssl-Client-Verify", "SUCCESS")
+			}
+
+			r.Header.Set(authorization.ClientCertificateHeader, test.relayed)
+
+			_, err := validator.ClientCertificate(r)
+			require.ErrorIs(t, err, util.ErrClientCertificateError)
 		})
 	}
 }
