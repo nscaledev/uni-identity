@@ -161,9 +161,9 @@ deployment time.
   pinned by the contract test in `platform_reader_contract_test.go`. Audit
   record, revocation story, and runbook: [docs/platform-reader.md](../../docs/platform-reader.md).
 - `region-service`, `kubernetes-service`, `compute-service`, `storage-service` — system
-  accounts mapped from the common name of the client certificate that the request acts with: the
-  direct mTLS certificate, or a relayed certificate that the validator accepted (see the Actor Model). Each holds
-  only the global permissions the corresponding service actually exercises;
+  accounts (see the Actor Model) mapped from the common name of the client certificate that the
+  request acts with: the direct mTLS certificate, or a relayed certificate that the validator
+  accepted. Each holds only the global permissions the corresponding service actually exercises;
   over-permissioning here is a security defect.
 
 ### User-facing roles

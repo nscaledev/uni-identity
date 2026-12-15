@@ -101,7 +101,7 @@ reader of the relay header. It applies these rules on every route, before OpenAP
 1. A `Ssl-Client-Cert` header without `Ssl-Client-Verify: SUCCESS` gives 400.
 2. No relay header, or an empty one: the request acts with its direct certificate, if any.
 3. A relay header with no direct certificate: 401.
-4. A direct or relayed certificate that does not parse: 401.
+4. A relay header is present, and the direct or the relayed certificate does not parse: 401.
 5. The relay header holds the direct certificate (same DER bytes, whatever the escaping): a direct
    call.
 6. The common name (CN) of the direct certificate is not on the relayer list (exact match; an empty
@@ -112,8 +112,8 @@ reader of the relay header. It applies these rules on every route, before OpenAP
 8. Otherwise the request acts with the relayed certificate: its CN names the system account, and
    the bound-token check compares the token with it.
 
-A refusal is a 401 through `errors.AccessDenied`. The reason names the rule, never the cause; the
-cause goes to the log. A refusal never falls back to the direct certificate.
+A refusal under rules 3, 4, 6 and 7 is a 401 through `errors.AccessDenied`. The reason names the
+rule, never the cause; the cause goes to the log. A refusal never falls back to the direct certificate.
 
 Configuration (`Options.AddFlags`):
 
@@ -130,17 +130,19 @@ against. The pod gets no private key, and a renewed CA reaches the running pod.
 
 A service that imports the validator gets the two `Options` fields with empty values: no relayer and
 no CA file. A service that calls `Options.AddFlags` sets them with the two flags. A service that
-builds `Options` in code sets the two fields in code. After it takes a library version with this
-change, it refuses each relayed certificate that is not the direct certificate until it sets both.
+builds `Options` in code sets the two fields in code. With a library version that has these rules,
+the service refuses each relayed certificate that is not the direct certificate until it sets both.
 It must list each service that calls it on behalf of another caller, and set the CA file to the
-client CA that its ingress verifies client certificates against. Requests with no relay header, or
-with the caller's own certificate in it, behave as before.
+client CA that its ingress verifies client certificates against. A request with no relay header, or
+with the caller's own certificate in it, acts with the direct certificate (rules 2 and 5).
 
-Relaying is implicit. A client built with `APIClient` of `pkg/client`, and the remote authorizer of
-`pkg/middleware/openapi/remote`, add `CertificateRequestMutator`, which writes the client
-certificate of the request context into the relay header of each call. So a service that takes
-client certificates from its callers and calls identity through one of them is a relayer, and
-identity must list its CN in `clientCertificateRelayers`.
+Relaying is implicit. `CertificateRequestMutator` writes the client certificate of the request
+context, when there is one, into the relay header of each call. Clients built with `APIClient` or
+`ControllerClient` of `pkg/client`, and the remote authorizer of `pkg/middleware/openapi/remote`,
+add it. The validator puts the client certificate into the authentication context only, not into
+the handler context, so the calls that the remote authorizer makes while it authenticates a request
+relay it. A service that authenticates its mTLS callers through the remote authorizer of identity is
+a relayer, and identity must list its CN in `clientCertificateRelayers`.
 
 Limits:
 
@@ -151,7 +153,7 @@ Limits:
   secret. The list bounds who has that power.
 - A relaying service that runs a library version without these rules passes on each inbound relay
   header with no check, also from a caller with no client certificate. Each service that imports the
-  validator must take the library version with this change and set the two flags.
+  validator must take a library version with these rules and set the two flags.
 
 ## Local And Remote Modes
 
