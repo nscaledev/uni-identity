@@ -113,7 +113,8 @@ reader of the relay header. It applies these rules on every route, before OpenAP
    the bound-token check compares the token with it.
 
 A refusal under rules 3, 4, 6 and 7 is a 401 through `errors.AccessDenied`. The reason names the
-rule, never the cause; the cause goes to the log. A refusal never falls back to the direct certificate.
+rule, never the cause; the cause goes to the log. A refusal never falls back to the direct
+certificate.
 
 Configuration (`Options.AddFlags`):
 
@@ -134,15 +135,16 @@ builds `Options` in code sets the two fields in code. With a library version tha
 the service refuses each relayed certificate that is not the direct certificate until it sets both.
 It must list each service that calls it on behalf of another caller, and set the CA file to the
 client CA that its ingress verifies client certificates against. A request with no relay header, or
-with the caller's own certificate in it, acts with the direct certificate (rules 2 and 5).
+with the caller's own certificate in it, acts with the direct certificate, if any (rules 2 and 5).
 
 Relaying is implicit. `CertificateRequestMutator` writes the client certificate of the request
 context, when there is one, into the relay header of each call. Clients built with `APIClient` or
 `ControllerClient` of `pkg/client`, and the remote authorizer of `pkg/middleware/openapi/remote`,
 add it. The validator puts the client certificate into the authentication context only, not into
-the handler context, so the calls that the remote authorizer makes while it authenticates a request
-relay it. A service that authenticates its mTLS callers through the remote authorizer of identity is
-a relayer, and identity must list its CN in `clientCertificateRelayers`.
+the handler context. So the calls that the remote authorizer makes while it authenticates a request
+relay it, and the calls that a handler makes relay nothing. A service that authenticates its mTLS
+callers through the remote authorizer of identity is a relayer, and identity must list its CN in
+`clientCertificateRelayers`.
 
 Limits:
 
