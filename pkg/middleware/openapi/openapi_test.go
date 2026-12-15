@@ -320,10 +320,16 @@ func getSchema(t *testing.T) *helpers.Schema {
 func getMux(t *testing.T, authorizer openapi.Authorizer, handler *handler) http.Handler {
 	t.Helper()
 
-	options := &openapi.Options{
-		ACLCacheSize:    1,
-		ACLCacheTimeout: time.Minute,
-	}
+	return getMuxWithOptions(t, &openapi.Options{}, authorizer, handler)
+}
+
+// getMuxWithOptions is getMux with the given validator options.  It sets the ACL cache
+// options of the options.
+func getMuxWithOptions(t *testing.T, options *openapi.Options, authorizer openapi.Authorizer, handler *handler) http.Handler {
+	t.Helper()
+
+	options.ACLCacheSize = 1
+	options.ACLCacheTimeout = time.Minute
 
 	routeresolver := routeresolver.New(getSchema(t))
 	validator := openapi.NewValidator(options, authorizer)

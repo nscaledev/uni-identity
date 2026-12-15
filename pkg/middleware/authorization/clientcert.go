@@ -19,12 +19,10 @@ package authorization
 
 import (
 	"context"
-	goerrors "errors"
 	"fmt"
 	"net/http"
 
 	"github.com/unikorn-cloud/core/pkg/errors"
-	"github.com/unikorn-cloud/identity/pkg/util"
 )
 
 type clientCertKeyType int
@@ -33,9 +31,9 @@ const (
 	clientCertKey clientCertKeyType = iota
 )
 
-// NewContextWithClientCert is used to propagate the client certificate to other clients.
-// The client certificate parameter is passed verbatim from the TLS termination header, so
-// should be a url encoded string.
+// NewContextWithClientCert puts the client certificate that the request acts with
+// into the context.  The value is the escaped PEM text of the ingress header or of an
+// accepted relay header, verbatim, so a client can relay it as is.
 func NewContextWithClientCert(ctx context.Context, clientCert string) context.Context {
 	return context.WithValue(ctx, clientCertKey, clientCert)
 }
@@ -50,36 +48,18 @@ func ClientCertFromContext(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("%w: client certificate is not defined", errors.ErrInvalidContext)
 }
 
-const (
-	clientCertificateHeader = "Unikorn-Client-Certificate"
-)
+// ClientCertificateHeader carries the client certificate of another service when a
+// service calls on behalf of that service.  The validator in pkg/middleware/openapi is
+// the only reader, and it honours the header only from a listed relayer;
+// InjectClientCert is the only writer.
+const ClientCertificateHeader = "Unikorn-Client-Certificate"
 
-// ExtractClientCert is called from the API to either propagate an existing
-// certificate to the context, or to extract one from headers injected by TLS termination.
-func ExtractClientCert(ctx context.Context, header http.Header) (context.Context, error) {
-	if clientCert := header.Get(clientCertificateHeader); clientCert != "" {
-		return NewContextWithClientCert(ctx, clientCert), nil
-	}
-
-	clientCert, err := util.GetClientCertificateHeader(header)
-	if err != nil {
-		// Nothing there, don't propagate.
-		if goerrors.Is(err, util.ErrClientCertificateNotPresent) {
-			return ctx, nil
-		}
-
-		// Something went wrong e.g. validation error.
-		return nil, err
-	}
-
-	return NewContextWithClientCert(ctx, clientCert), nil
-}
-
-// InjectClientCert is called by clients to propagate the client certificate
-// that started the call chain, and thus owns the access token, to the next server.
+// InjectClientCert is called by clients to relay the client certificate in the
+// context to the next server.  That server honours it only when it lists this
+// service as a relayer and its client CA signed the certificate.
 func InjectClientCert(ctx context.Context, header http.Header) {
 	clientCert, err := ClientCertFromContext(ctx)
 	if err == nil {
-		header.Set(clientCertificateHeader, clientCert)
+		header.Set(ClientCertificateHeader, clientCert)
 	}
 }

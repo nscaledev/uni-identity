@@ -34,8 +34,9 @@ var (
 	ErrClientCertificateError = errors.New("client certificate error")
 )
 
-// HasClientCertificateHeader checks if mTLS is in use, thus we are being called
-// from a trusted service.
+// HasClientCertificateHeader reports whether the ingress passed the client certificate
+// of the direct caller.  It does not report whether the ingress verified it, see
+// GetClientCertificateHeader.  A relayed certificate is not in this header.
 func HasClientCertificateHeader(header http.Header) bool {
 	// Nginx
 	if header.Get("Ssl-Client-Cert") != "" {
