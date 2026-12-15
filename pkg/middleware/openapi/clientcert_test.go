@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"math"
 	"math/big"
@@ -36,9 +37,11 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	coreapi "github.com/unikorn-cloud/core/pkg/openapi"
 	"github.com/unikorn-cloud/core/pkg/server/errors"
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
 	"github.com/unikorn-cloud/identity/pkg/middleware/openapi"
@@ -141,15 +144,22 @@ func setDirectCertificate(r *http.Request, certificate string) {
 	r.Header.Set("Ssl-Client-Verify", "SUCCESS")
 }
 
-// requireRefused checks for a 401 that names no cause and never reached the handler.
-func requireRefused(t *testing.T, w *httptest.ResponseRecorder, h *handler) {
+// requireRefused checks for a 401 that names the refusing rule and no cause, and that
+// never reached the handler.
+func requireRefused(t *testing.T, w *httptest.ResponseRecorder, h *handler, reason string) {
 	t.Helper()
 
 	require.Equal(t, http.StatusUnauthorized, w.Result().StatusCode)
 	require.NotEmpty(t, w.Header().Get(errors.AuthenticateHeader))
 	require.Nil(t, h.authinfo)
 
-	response := w.Header().Get(errors.AuthenticateHeader) + w.Body.String()
+	bodyText := w.Body.String()
+
+	body := &coreapi.Error{}
+	require.NoError(t, json.Unmarshal([]byte(bodyText), body))
+	require.Equal(t, reason, body.ErrorDescription)
+
+	response := w.Header().Get(errors.AuthenticateHeader) + bodyText
 
 	for _, cause := range []string{"x509:", "client CA", ".crt"} {
 		require.NotContains(t, response, cause)
@@ -231,12 +241,14 @@ func TestClientCertificateRelayRefused(t *testing.T) {
 		direct  string
 		relayed string
 		bearer  bool
+		reason  string
 	}{
 		{
 			name:    "direct caller not on the list",
 			options: relayOptions(caFile, relayerCN),
 			direct:  ca.issue(t, outsiderCN, validUntil),
 			relayed: relayed,
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "direct caller not on the list with a bearer token",
@@ -244,95 +256,111 @@ func TestClientCertificateRelayRefused(t *testing.T) {
 			direct:  ca.issue(t, outsiderCN, validUntil),
 			relayed: relayed,
 			bearer:  true,
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "no direct certificate",
 			options: relayOptions(caFile, relayerCN),
 			relayed: relayed,
+			reason:  "relayed client certificate without a verified client certificate",
 		},
 		{
 			name:    "no direct certificate with a bearer token",
 			options: relayOptions(caFile, relayerCN),
 			relayed: relayed,
 			bearer:  true,
+			reason:  "relayed client certificate without a verified client certificate",
 		},
 		{
 			name:    "relayed certificate does not parse",
 			options: relayOptions(caFile, relayerCN),
 			direct:  relayer,
 			relayed: "cat",
+			reason:  "relayed client certificate does not parse",
 		},
 		{
 			name:    "direct certificate does not parse",
 			options: relayOptions(caFile, relayerCN),
 			direct:  "cat",
 			relayed: relayed,
+			reason:  "client certificate does not parse",
 		},
 		{
 			name:    "relayed common name on the list, direct common name not on the list",
 			options: relayOptions(caFile, relayerCN),
 			direct:  ca.issue(t, outsiderCN, validUntil),
 			relayed: ca.issue(t, relayerCN, validUntil, x509.ExtKeyUsageClientAuth),
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "direct common name differs from a listed name in case only",
 			options: relayOptions(caFile, relayerCN),
 			direct:  ca.issue(t, "Unikorn-Region", validUntil),
 			relayed: relayed,
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "empty relayer list",
 			options: relayOptions(caFile),
 			direct:  relayer,
 			relayed: relayed,
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "empty list entry and empty direct common name",
 			options: relayOptions(caFile, relayerCN, ""),
 			direct:  ca.issue(t, "", validUntil),
 			relayed: relayed,
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "list entry with spaces around a listed name",
 			options: relayOptions(caFile, " "+relayerCN+" "),
 			direct:  relayer,
 			relayed: relayed,
+			reason:  "caller is not a client certificate relayer",
 		},
 		{
 			name:    "relayed certificate from another CA",
 			options: relayOptions(caFile, relayerCN),
 			direct:  relayer,
 			relayed: otherCA.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth),
+			reason:  "relayed client certificate does not verify",
 		},
 		{
 			name:    "expired relayed certificate",
 			options: relayOptions(caFile, relayerCN),
 			direct:  relayer,
 			relayed: ca.issue(t, relayedCN, time.Now().Add(-time.Hour), x509.ExtKeyUsageClientAuth),
+			reason:  "relayed client certificate does not verify",
 		},
 		{
 			name:    "relayed certificate for server authentication only",
 			options: relayOptions(caFile, relayerCN),
 			direct:  relayer,
 			relayed: ca.issue(t, relayedCN, validUntil, x509.ExtKeyUsageServerAuth),
+			reason:  "relayed client certificate does not verify",
 		},
 		{
 			name:    "no CA file is configured",
 			options: relayOptions("", relayerCN),
 			direct:  relayer,
 			relayed: relayed,
+			reason:  "relayed client certificate does not verify",
 		},
 		{
 			name:    "the CA file does not exist",
 			options: relayOptions(filepath.Join(t.TempDir(), "absent.crt"), relayerCN),
 			direct:  relayer,
 			relayed: relayed,
+			reason:  "relayed client certificate does not verify",
 		},
 		{
 			name:    "the CA file holds no certificate",
 			options: relayOptions(writeCAFile(t, []byte("not a certificate\n")), relayerCN),
 			direct:  relayer,
 			relayed: relayed,
+			reason:  "relayed client certificate does not verify",
 		},
 	}
 
@@ -362,7 +390,7 @@ func TestClientCertificateRelayRefused(t *testing.T) {
 			w := httptest.NewRecorder()
 			m.ServeHTTP(w, r)
 
-			requireRefused(t, w, h)
+			requireRefused(t, w, h, test.reason)
 		})
 	}
 }
@@ -388,6 +416,10 @@ func TestClientCertificateRelayUnverified(t *testing.T) {
 	m.ServeHTTP(w, r)
 
 	validateError(t, w, errors.IsBadRequest)
+
+	body := &coreapi.Error{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), body))
+	require.Equal(t, "certificate propagation failure", body.ErrorDescription)
 }
 
 func TestClientCertificateRelayCAFileWithBrokenBlock(t *testing.T) {
@@ -522,7 +554,7 @@ func TestClientCertificateRelayCAFileChanges(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	m.ServeHTTP(w, newRequest())
-	requireRefused(t, w, h)
+	requireRefused(t, w, h, "relayed client certificate does not verify")
 
 	require.NoError(t, os.WriteFile(caFile, newCA.certificatePEM(), 0o600))
 
@@ -556,4 +588,35 @@ func TestClientCertificateNoRelayHeaderOtherCA(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Result().StatusCode)
 	h.validate(t, outsiderCN, "")
+}
+
+func TestClientCertificateFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("flags set the relayers and the CA file", func(t *testing.T) {
+		t.Parallel()
+
+		o := &openapi.Options{}
+		f := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		o.AddFlags(f)
+
+		require.NoError(t, f.Parse([]string{
+			"--client-certificate-relayers=unikorn-region,nks-core",
+			"--client-certificate-ca-file=/var/run/client-ca/ca.crt",
+		}))
+		require.Equal(t, []string{"unikorn-region", "nks-core"}, o.ClientCertificateRelayers)
+		require.Equal(t, "/var/run/client-ca/ca.crt", o.ClientCertificateCAFile)
+	})
+
+	t.Run("there is no relayer and no CA file by default", func(t *testing.T) {
+		t.Parallel()
+
+		o := &openapi.Options{}
+		f := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		o.AddFlags(f)
+
+		require.NoError(t, f.Parse(nil))
+		require.Empty(t, o.ClientCertificateRelayers)
+		require.Empty(t, o.ClientCertificateCAFile)
+	})
 }
