@@ -343,6 +343,10 @@ func getMuxWithOptions(t *testing.T, options *openapi.Options, authorizer openap
 	})
 
 	r.Group(func(r chi.Router) {
+		r.Get("/public", http.HandlerFunc(handler.ServeHTTP))
+	})
+
+	r.Group(func(r chi.Router) {
 		r.Post("/upload", http.HandlerFunc(handler.ServeHTTP))
 	})
 

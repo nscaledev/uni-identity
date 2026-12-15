@@ -11,7 +11,8 @@ It is responsible for taking:
 
 - transport facts
 - token facts
-- client certificate facts, including a relayed client certificate that the validator checked
+- client certificate facts, including a relayed client certificate that the
+  validator checked
 - delegated principal facts
 - authorization and ACL facts
 

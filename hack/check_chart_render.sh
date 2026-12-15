@@ -323,11 +323,11 @@ load_server() { yq -r "select(.kind == \"Deployment\" and .metadata.name == \"te
 [[ "$(load_server '.spec.template.spec.containers[0].resources.requests.cpu')" == "250m" ]] || die "expected a 250m CPU request on the load test server"
 [[ "$(load_server '.spec.template.spec.containers[0].resources.limits.cpu')" == "1" ]] || die "expected a 1 CPU limit on the load test server"
 
-# The server reads the client CA, which signs a relayed client certificate, from a
-# read-only mount of only the ca.crt key of the Secret that the ingress verifies
-# client certificates against: the pod gets no private key. A directory mount (no
-# subPath) gets the renewed file. The CA file flag names the file in that mount.
-rendered=$(helm template test "$CHART")
+# The client CA signs a relayed client certificate. The server reads it from a
+# read-only mount of only the ca.crt key of the client certificate Secret. The
+# ingress verifies client certificates against the same Secret. The pod gets no
+# private key. A directory mount (no subPath) gets the renewed file. The CA file
+# flag names the file in that mount.
 server_args=$(server_deployment '.spec.template.spec.containers[0].args[]')
 assert_one_match "$server_args" '^--client-certificate-relayers=unikorn-region,unikorn-kubernetes,unikorn-compute,unikorn-reservation,unikorn-hpc-fabric-manager,unikorn-auth0-api,nks-core,unikorn-kms-core$'
 client_ca_secret=$(yq -r 'select(.kind == "Ingress") | .metadata.annotations["nginx.ingress.kubernetes.io/auth-tls-secret"]' <<<"$rendered")
@@ -341,7 +341,7 @@ client_ca_mount=$(server_deployment '.spec.template.spec.containers[0].volumeMou
 client_ca_path="$(yq -r '.mountPath' <<<"$client_ca_mount")/$(server_deployment '.spec.template.spec.volumes[] | select(.name == "client-ca") | .secret.items[0].path')"
 assert_one_match "$server_args" "^--client-certificate-ca-file=${client_ca_path}\$"
 
-# An environment can replace the relayer list; an empty list lets no caller relay.
+# An environment can replace the relayer list. An empty list lets no caller relay.
 out=$(helm template test "$CHART" --set-json 'clientCertificateRelayers=[]')
 assert_one_match "$out" '^ *- --client-certificate-relayers=$'
 out=$(helm template test "$CHART" --set-json 'clientCertificateRelayers=["unikorn-region","nks-core"]')

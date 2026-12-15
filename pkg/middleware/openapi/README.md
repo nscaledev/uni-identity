@@ -39,9 +39,9 @@ The package operates around two distinct trust paths.
 
 - the caller must use mTLS
 - the calling service identity comes from the client certificate
-- a service that calls on behalf of another service can relay that service's client certificate in
-  the relay header, and the validator honours it only under the rules in
-  [Relayed Client Certificates](#relayed-client-certificates)
+- a service that calls on behalf of another service can relay that service's
+  client certificate in the relay header. The validator honours it only under
+  the rules in [Relayed Client Certificates](#relayed-client-certificates)
 - RBAC is resolved either as that service or as the intersection of that service and an impersonated principal
 - principal information is required and is propagated explicitly
 
@@ -90,31 +90,36 @@ that keeps those two models separate while presenting handlers with one normaliz
 
 Terms:
 
-- the relay header is `Unikorn-Client-Certificate` (`authorization.ClientCertificateHeader`)
+- the relay header is `Unikorn-Client-Certificate`
+  (`authorization.ClientCertificateHeader`)
 - the relayed certificate is the certificate in the relay header
-- the direct certificate is the one that the ingress verified (`Ssl-Client-Cert` with
-  `Ssl-Client-Verify: SUCCESS`)
+- the direct certificate is the one that the ingress verified
+  (`Ssl-Client-Cert` with `Ssl-Client-Verify: SUCCESS`)
 
-The validator (`validateAndAuthorize`, through `clientCertificate` in `clientcert.go`) is the only
-reader of the relay header. It applies these rules on every route, before OpenAPI validation:
+The validator (`validateAndAuthorize`, through `clientCertificate` in
+`clientcert.go`) is the only reader of the relay header. It applies these rules
+on every route, before OpenAPI validation:
 
 1. A `Ssl-Client-Cert` header without `Ssl-Client-Verify: SUCCESS` gives 400.
-2. No relay header, or an empty one: the request acts with its direct certificate, if any.
+2. No relay header, or an empty one: the request acts with its direct
+   certificate, if any.
 3. A relay header with no direct certificate: 401.
-4. A relay header is present, and the direct or the relayed certificate does not parse: 401.
-5. The relay header holds the direct certificate (same DER bytes, whatever the escaping): a direct
-   call.
-6. The common name (CN) of the direct certificate is not on the relayer list (exact match; an empty
-   CN never matches): 401.
-7. The relayed certificate does not verify against the client CA file for client authentication:
-   401. Also 401 when no file is configured, the file cannot be read, or it holds no certificate.
-   The file is read at each check; the service does not check it at start.
-8. Otherwise the request acts with the relayed certificate: its CN names the system account, and
-   the bound-token check compares the token with it.
+4. A relay header is present, and the direct or the relayed certificate does
+   not parse: 401.
+5. The relay header holds the direct certificate (same DER bytes, whatever the
+   escaping): a direct call.
+6. The common name (CN) of the direct certificate is not on the relayer list:
+   401. The match is exact, and an empty CN never matches.
+7. The relayed certificate does not verify against the client CA file for
+   client authentication: 401. Also 401 when no file is configured, the file
+   cannot be read, or it holds no certificate. The file is read at each check.
+   The service does not check it at start.
+8. Otherwise the request acts with the relayed certificate: its CN names the
+   system account, and the bound-token check compares the token with it.
 
-A refusal under rules 3, 4, 6 and 7 is a 401 through `errors.AccessDenied`. The reason names the
-rule, never the cause; the cause goes to the log. A refusal never falls back to the direct
-certificate.
+A refusal under rules 3, 4, 6 and 7 is a 401 through `errors.AccessDenied`. The
+reason names the rule, never the cause. The cause goes to the log. A refusal
+never falls back to the direct certificate.
 
 Configuration (`Options.AddFlags`):
 
@@ -123,39 +128,49 @@ Configuration (`Options.AddFlags`):
 | `--client-certificate-relayers` | CNs separated by commas | empty: no caller can relay |
 | `--client-certificate-ca-file` | path of a PEM file with the client CA | empty: each relayed certificate is refused |
 
-The identity chart sets both. The value `clientCertificateRelayers` holds the relayer list; its
-default lists the relaying services in `charts/identity/values.yaml`, and an environment can replace
-it. The CA file is `/var/run/client-ca/ca.crt`, a read-only mount of only the `ca.crt` key of the
-Secret `<release>-client-certificate`, the Secret that the ingress verifies client certificates
-against. The pod gets no private key, and a renewed CA reaches the running pod.
+The identity chart sets both. The value `clientCertificateRelayers` holds the
+relayer list. Its default lists the relaying services in
+`charts/identity/values.yaml`, and an environment can replace it. The CA file is
+`/var/run/client-ca/ca.crt`. It is a read-only mount of only the `ca.crt` key of
+the Secret `<release>-client-certificate`. The ingress verifies client
+certificates against the same Secret. The pod gets no private key, and a renewed
+CA reaches the running pod.
 
-A service that imports the validator gets the two `Options` fields with empty values: no relayer and
-no CA file. A service that calls `Options.AddFlags` sets them with the two flags. A service that
-builds `Options` in code sets the two fields in code. With a library version that has these rules,
-the service refuses each relayed certificate that is not the direct certificate until it sets both.
-It must list each service that calls it on behalf of another caller, and set the CA file to the
-client CA that its ingress verifies client certificates against. A request with no relay header, or
-with the caller's own certificate in it, acts with the direct certificate, if any (rules 2 and 5).
+A service that imports the validator gets the two `Options` fields with empty
+values: no relayer and no CA file. A service that calls `Options.AddFlags` sets
+them with the two flags. A service that builds `Options` in code sets the two
+fields in code. With a library version that has these rules, the service refuses
+each relayed certificate that is not the direct certificate until it sets both.
+It must list each service that calls it on behalf of another caller. It must
+also set the CA file to the client CA that its ingress verifies client
+certificates against. A request with no relay header, or with the caller's own
+certificate in it, acts with the direct certificate, if any (rules 2 and 5).
 
-Relaying is implicit. `CertificateRequestMutator` writes the client certificate of the request
-context, when there is one, into the relay header of each call. Clients built with `APIClient` or
-`ControllerClient` of `pkg/client`, and the remote authorizer of `pkg/middleware/openapi/remote`,
-add it. The validator puts the client certificate into the authentication context only, not into
-the handler context. So the calls that the remote authorizer makes while it authenticates a request
-relay it, and the calls that a handler makes relay nothing. A service that authenticates its mTLS
-callers through the remote authorizer of identity is a relayer, and identity must list its CN in
+Relaying is implicit. `CertificateRequestMutator` writes the client certificate
+of the request context, when there is one, into the relay header of each call.
+Clients built with `APIClient` or `ControllerClient` of `pkg/client`, and the
+remote authorizer of `pkg/middleware/openapi/remote`, add it. The validator puts
+the client certificate into the authentication context only, not into the
+handler context. So the calls that the remote authorizer makes while it
+authenticates a request relay it, and the calls that a handler makes relay
+nothing. A service that authenticates its mTLS callers through the remote
+authorizer of identity is a relayer. Identity must list its CN in
 `clientCertificateRelayers`.
 
 Limits:
 
-- The rules trust the ingress headers, so a caller that reaches the pod without the ingress can set
-  them too.
+- The rules trust the ingress headers, so a caller that reaches the pod without
+  the ingress can set them too.
 - Revocation is not checked.
-- A listed relayer can present the certificate of any service, because a certificate is not a
-  secret. The list bounds who has that power.
-- A relaying service that runs a library version without these rules passes on each inbound relay
-  header with no check, also from a caller with no client certificate. Each service that imports the
-  validator must take a library version with these rules and set the two flags.
+- A listed relayer can present the certificate of any service, because a
+  certificate is not a secret. The list bounds who has that power.
+- A relaying service that runs a library version without these rules passes on
+  each inbound relay header with no check. This includes a caller with no
+  client certificate. Each service that imports the validator must take a
+  library version with these rules and set the two flags.
+- The remote authorizer keeps the passport of a bearer token in a cache. Until
+  the passport expires, a cache hit accepts the token with no check of the
+  client certificate.
 
 ## Local And Remote Modes
 
@@ -271,12 +286,14 @@ disabled before anyone leans on it in production.
 
 ## Ingress And Header Invariants
 
-The package trusts the ingress headers `Ssl-Client-Cert` and `Ssl-Client-Verify`, which the ingress
-sets after it verifies the client certificate. A caller that reaches the service without the ingress
-can set them too, so network access to the pod is part of the security boundary.
+The package trusts the ingress headers `Ssl-Client-Cert` and
+`Ssl-Client-Verify`, which the ingress sets after it verifies the client
+certificate. A caller that reaches the service without the ingress can set them
+too, so network access to the pod is part of the security boundary.
 
-The relay header is not an ingress invariant: any caller can set it, and the validator checks it
-(see [Relayed Client Certificates](#relayed-client-certificates)).
+The relay header is not an ingress invariant: any caller can set it, and the
+validator checks it (see
+[Relayed Client Certificates](#relayed-client-certificates)).
 
 ## Caveats
 

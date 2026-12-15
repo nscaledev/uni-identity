@@ -526,6 +526,103 @@ func TestClientCertificateRelayOwnCertificate(t *testing.T) {
 	h.validate(t, outsiderCN, "")
 }
 
+func TestClientCertificateRelayOwnCertificateBoundToken(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	validUntil := time.Now().Add(time.Hour)
+	direct := ca.issue(t, outsiderCN, validUntil)
+	own := strings.ReplaceAll(direct, "%0A", "%0a")
+	require.NotEqual(t, direct, own)
+
+	c := gomock.NewController(t)
+	authorizer := mock.NewMockAuthorizer(c)
+	authorizer.EXPECT().Authorize(gomock.Any()).DoAndReturn(func(input *openapi3filter.AuthenticationInput) (*authorization.Info, error) {
+		seen, err := authorization.ClientCertFromContext(input.RequestValidationInput.Request.Context())
+		require.NoError(t, err)
+		require.Equal(t, direct, seen)
+
+		return authInfoFixture(identityapi.Service), nil
+	})
+	authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(&identityapi.Acl{}, nil)
+
+	h := &handler{}
+	m := getMuxWithOptions(t, relayOptions(""), authorizer, h)
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
+	setDirectCertificate(r, direct)
+	r.Header.Set(authorization.ClientCertificateHeader, own)
+	addPrincipalHeader(t, r)
+	addAuthorizationHeader(t, r)
+
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, r)
+
+	require.Equal(t, http.StatusOK, w.Result().StatusCode)
+	h.validate(t, userActor, "")
+}
+
+func TestClientCertificateRelayRefusedOnEveryRoute(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	relayed := ca.issue(t, relayedCN, time.Now().Add(time.Hour), x509.ExtKeyUsageClientAuth)
+
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{
+			name: "route without authentication",
+			url:  "https://localhost/public",
+		},
+		{
+			name: "request that fails OpenAPI validation",
+			url:  requiredParameterURL,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := gomock.NewController(t)
+			authorizer := mock.NewMockAuthorizer(c)
+
+			h := &handler{}
+			m := getMuxWithOptions(t, relayOptions(writeCAFile(t, ca.certificatePEM()), relayerCN), authorizer, h)
+
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, test.url, nil)
+			r.Header.Set(authorization.ClientCertificateHeader, relayed)
+
+			w := httptest.NewRecorder()
+			m.ServeHTTP(w, r)
+
+			requireRefused(t, w, h, "relayed client certificate without a verified client certificate")
+		})
+	}
+}
+
+func TestClientCertificateRelayRefusalKeepsCause(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	validUntil := time.Now().Add(time.Hour)
+
+	options := relayOptions(filepath.Join(t.TempDir(), "absent.crt"), relayerCN)
+	options.ACLCacheSize = 1
+
+	validator := openapi.NewValidator(options, mock.NewMockAuthorizer(gomock.NewController(t)))
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authenticatedURL, nil)
+	setDirectCertificate(r, ca.issue(t, relayerCN, validUntil))
+	r.Header.Set(authorization.ClientCertificateHeader, ca.issue(t, relayedCN, validUntil, x509.ExtKeyUsageClientAuth))
+
+	_, err := validator.ClientCertificate(r)
+	require.True(t, errors.IsAccessDenied(err))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestClientCertificateRelayCAFileChanges(t *testing.T) {
 	t.Parallel()
 
