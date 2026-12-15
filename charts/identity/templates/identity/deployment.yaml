@@ -67,6 +67,8 @@ spec:
           {{- $systemAccounts = append $systemAccounts (printf "%s=%s" $k (include "resource.id" $v)) }}
         {{- end }}
         - --system-account-roles-ids={{ join "," $systemAccounts }}
+        - --client-certificate-relayers={{ join "," .Values.clientCertificateRelayers }}
+        - --client-certificate-ca-file=/var/run/client-ca/ca.crt
         {{- range $i, $b := .Values.globalRoleBindings }}
           {{- if not (trim (default "" $b.issuer)) }}
             {{- fail (printf "globalRoleBindings[%d]: issuer is required" $i) }}
@@ -239,9 +241,22 @@ spec:
           {{- .Values.server.resources | toYaml | nindent 10 }}
         securityContext:
           readOnlyRootFilesystem: true
+        volumeMounts:
+        - name: client-ca
+          mountPath: /var/run/client-ca
+          readOnly: true
       serviceAccountName: {{ .Release.Name }}-server
       # Covers the server's shutdown delay, drain and final scrape, see
       # pkg/server/shutdown.go.
       terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
+      # Only the CA of the client certificate Secret: the pod gets no private key.
+      # A directory mount, not subPath, so a renewed CA reaches the running pod.
+      volumes:
+      - name: client-ca
+        secret:
+          secretName: {{ include "unikorn.mtls.certificate-name" . }}
+          items:
+          - key: ca.crt
+            path: ca.crt

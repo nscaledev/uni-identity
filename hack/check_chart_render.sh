@@ -13,8 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Render assertions for globalRoleBindings, globalGroupRoleBindings and
-# server.runtimeSchemaValidation.
+# Render assertions for globalRoleBindings, globalGroupRoleBindings,
+# server.runtimeSchemaValidation, clientCertificateRelayers and the client CA
+# mount of the server.
 # `make lint` runs this script.
 set -euo pipefail
 
@@ -321,5 +322,29 @@ assert_no_match "$out" "--acl-cache-timeout"
 load_server() { yq -r "select(.kind == \"Deployment\" and .metadata.name == \"test-server\") | $1" <<<"$out"; }
 [[ "$(load_server '.spec.template.spec.containers[0].resources.requests.cpu')" == "250m" ]] || die "expected a 250m CPU request on the load test server"
 [[ "$(load_server '.spec.template.spec.containers[0].resources.limits.cpu')" == "1" ]] || die "expected a 1 CPU limit on the load test server"
+
+# The server reads the client CA, which signs a relayed client certificate, from a
+# read-only mount of only the ca.crt key of the Secret that the ingress verifies
+# client certificates against: the pod gets no private key. A directory mount (no
+# subPath) gets the renewed file. The CA file flag names the file in that mount.
+rendered=$(helm template test "$CHART")
+server_args=$(server_deployment '.spec.template.spec.containers[0].args[]')
+assert_one_match "$server_args" '^--client-certificate-relayers=unikorn-region,unikorn-kubernetes,unikorn-compute,unikorn-reservation,unikorn-hpc-fabric-manager,unikorn-auth0-api,nks-core,unikorn-kms-core$'
+client_ca_secret=$(yq -r 'select(.kind == "Ingress") | .metadata.annotations["nginx.ingress.kubernetes.io/auth-tls-secret"]' <<<"$rendered")
+client_ca_secret=${client_ca_secret#*/}
+[[ -n "$client_ca_secret" && "$client_ca_secret" != "null" ]] || die "expected the ingress to name the Secret that it verifies client certificates against"
+[[ "$(server_deployment ".spec.template.spec.volumes[] | select(.secret.secretName == \"$client_ca_secret\") | .name")" == "client-ca" ]] || die "expected one server volume, client-ca, from the Secret that the ingress verifies client certificates against"
+[[ "$(server_deployment '.spec.template.spec.volumes[] | select(.name == "client-ca") | .secret.items[].key')" == "ca.crt" ]] || die "expected the client CA volume to hold only the ca.crt key"
+client_ca_mount=$(server_deployment '.spec.template.spec.containers[0].volumeMounts[] | select(.name == "client-ca")')
+[[ "$(yq -r '.readOnly' <<<"$client_ca_mount")" == "true" ]] || die "expected a read-only client CA mount"
+[[ "$(yq -r '.subPath // ""' <<<"$client_ca_mount")" == "" ]] || die "expected no subPath on the client CA mount"
+client_ca_path="$(yq -r '.mountPath' <<<"$client_ca_mount")/$(server_deployment '.spec.template.spec.volumes[] | select(.name == "client-ca") | .secret.items[0].path')"
+assert_one_match "$server_args" "^--client-certificate-ca-file=${client_ca_path}\$"
+
+# An environment can replace the relayer list; an empty list lets no caller relay.
+out=$(helm template test "$CHART" --set-json 'clientCertificateRelayers=[]')
+assert_one_match "$out" '^ *- --client-certificate-relayers=$'
+out=$(helm template test "$CHART" --set-json 'clientCertificateRelayers=["unikorn-region","nks-core"]')
+assert_one_match "$out" '^ *- --client-certificate-relayers=unikorn-region,nks-core$'
 
 echo "chart render checks OK"
