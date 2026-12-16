@@ -62,13 +62,13 @@ Required variables:
   by subject, so on a long-lived environment use a fixed suffix; a new suffix adds one global user
   per created user, and nothing can delete them through the API. The kind fixtures write a random
   suffix for each run.
+- `TEST_USER_ID` — organization user ID of the user behind `USER_AUTH_TOKEN`. The group specs
+  fail without it, and the SSO specs that put that user into a scoped group skip without it.
 
 Optional variables for richer coverage:
 
 - `ADMIN_AUTH_TOKEN`
 - `USER_AUTH_TOKEN`
-- `TEST_USER_ID` — organization user ID of the user behind `USER_AUTH_TOKEN`. The SSO specs that
-  put that user into a scoped group skip without it.
 - `TEST_USER_SA_ID`
 - `IDENTITY_CA_CERT`
 - `PLATFORM_ADMIN_AUTH_TOKEN` — user token bound via legacy `platformAdministrators.subjects`
