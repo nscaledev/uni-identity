@@ -245,8 +245,8 @@ authorization one. See [`users`](./users/README.md),
   on changes to the group links
 - [`oauth2providers`](./oauth2providers/README.md): organization-scoped upstream provider
   configuration for the built-in auth flow
-- [`sso`](./sso/README.md): organization SSO configuration, written only by org-service
-  impersonating a user
+- [`sso`](./sso/README.md): organization SSO configuration, open only to a system
+  account whose role holds the SSO scope. A write must impersonate a user
 - [`quotas`](./quotas/README.md): organization-wide capacity contract
 - [`allocations`](./allocations/README.md): consumption ledger checked against quotas
 - `GET /api/version`: authenticated deployment metadata for clients and CI gates that need to

@@ -43,19 +43,40 @@ description `organization is not provisioned`.
 Create and update validate the full requested spec and refuse with 400:
 
 - The state is `trial`, `enabled` or `enforced` and `connectionId` is absent or empty.
-- `defaultGroupId` names a group that does not exist in the organization.
-- `defaultGroupId` names a group that fails the default-group rule.
+- `defaultGroupId` names a group that is not in the organization, or that fails the
+  default-group rule. Every such case, a role that does not resolve included, returns
+  the same `invalid_request` description (`sso.InvalidDefaultGroupDescription`). It
+  states the rule and never the roles or permissions of the group. So the answer does
+  not tell a caller without read on `identity:groups` which condition failed, or the
+  roles or permissions of the group. The cause (`ErrGroupNotFound`,
+  `ErrRoleUnresolved` or `ErrRoleNotReadOnly`) goes only to the server log.
 
 ### Default-Group Rule
 
-A default group must not grant a role that can change the organization. For each role
-of the group, every `identity:` entry of the organization-scope map and of the
-project-scope map may list only `read`. Group membership confers both maps and never
-the global one. A role that does not resolve refuses the write with 400, because its
-authority cannot be checked. `ValidateDefaultGroupRoles` is the pure rule. Against the
-seeded roles it refuses `administrator` and accepts `user`, `reader` and `auditor`. It
-also refuses the org-service owner role `public-administrator`, which writes
-`identity:serviceaccounts`.
+A default group may only read. For each role of the group, every entry of the
+organization-scope map and of the project-scope map, on every service, may list only
+`read`. Group membership confers both maps and never the global one, so the global map
+is not checked. A role that does not resolve refuses the write, because its authority
+cannot be checked. `ValidateDefaultGroupRoles` is the pure rule, and this section is
+its one statement. Against the seeded roles it accepts `reader` and `auditor`. It
+refuses `user`, `project-administrator` and `administrator`, which write on identity,
+region, storage, Kubernetes or compute. It also refuses the org-service owner role
+`public-administrator`, which writes `identity:serviceaccounts`.
+
+The rule is a ceiling on what a default group grants, not a check of the writer's
+authority. A read-only role can still carry credential- or control-equivalent reads.
+`reader` and `auditor` pass the rule, and every SSO user who joins the group gets
+their reads. `auditor` gives the kubeconfigs (`kubernetes:clusters` read) and the SSH
+private keys (`compute:instances` read) of the whole organization. `compute:instances`
+read also opens console sessions and starts, stops and reboots instances. `reader`
+gives the same access only in the projects linked to the group. Whether the writer may
+grant the group depends on the administrator check that org-service runs before it
+writes. Identity does not verify that check. The fix for these reads is the scope
+splits in [`docs/platform-reader.md`](../../../docs/platform-reader.md#follow-ups).
+
+The org-service join that adds an SSO user to the default group must use the same
+function. The join runs with the authority of org-service, so one rule makes the write
+accept exactly the groups that the join can grant.
 
 The rule runs only when the SSO record is written. Identity does not check a later role
 change on the default group, and does not re-validate on read.
@@ -68,15 +89,18 @@ holds it. See [`pkg/rbac`](../../rbac/README.md).
 
 The caller guard (`AllowCaller`) runs after the scope check and before any lookup:
 
-- `POST`, `PUT` and `DELETE` admit only a system-account call with `X-Impersonate: true`
-  and a principal actor. Identity builds the ACL of that call as the intersection of the
-  user's ACL and the global grants of the service role. The user and the org-service
-  role must both hold the scope.
+- Every route admits only a system account whose role holds the scope. The scope check
+  enforces the role, and the guard enforces the account class. org-service is the
+  intended caller, but any system account whose role holds the scope passes.
+- `POST`, `PUT` and `DELETE` also need `X-Impersonate: true` and a principal of type
+  `user` with an actor. An impersonated service-account principal gets 403. Identity
+  builds the ACL of that call as the intersection of the user's ACL and the global
+  grants of the system account role. The user and that role must both hold the scope.
 - `GET` also admits a system-account call without impersonation, so the org-service
   join route can read the default group on its own authority.
 - Every other caller, a direct user or service account included, gets 403.
 
-A human grant takes effect only inside an impersonated org-service call.
+A human grant takes effect only inside an impersonated system-account call.
 
 ## Audit
 

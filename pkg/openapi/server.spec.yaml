@@ -1075,8 +1075,11 @@ paths:
   /api/v1/organizations/{organizationID}/sso:
     description: |-
       The SSO configuration of an organization.  An organization has at most
-      one.  These routes serve the organization service only: writes must come
-      from a system account that impersonates the requesting user.
+      one.  Only a system-account call passes these routes: the caller must be
+      a system account whose role holds identity:organizations/sso.  The
+      oauth2Authentication requirement names the shared scheme; a user or
+      service-account bearer token gets 403.  A write must also impersonate a
+      user.
     parameters:
     - $ref: '#/components/parameters/organizationIDParameter'
     get:

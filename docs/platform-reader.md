@@ -2,7 +2,8 @@
 
 `platform-reader` is a **protected**, global-only, read-only role in the identity role catalogue.
 It exists so staff support tooling can gain cross-organization read visibility without the
-blast radius of `platform-administrator` (full CRUD everywhere). It is the first real wildcard
+blast radius of `platform-administrator` (broad global CRUD. It does not hold
+`identity:organizations/sso`). It is the first real wildcard
 consumer of the generic global-role-binding mechanism landed by ID-398 (PR #533): every
 wildcard-specific runtime behaviour — the render-time guard, the runtime read clamp, the
 issuer-wide blast radius — goes live in production for the first time with this role.
@@ -124,7 +125,7 @@ record above does not classify them.
 
 | Scope | Reason |
 | --- | --- |
-| `identity:organizations/sso` | No seeded role holds it. org-service holds it through its own chart role. An operator grants it to humans through a Role CR. Every call passes only through org-service, and a write also needs impersonation. |
+| `identity:organizations/sso` | No seeded role holds it. org-service holds it through its own chart role. An operator grants it to humans through a Role CR. A call passes only from a system account whose role holds the scope, and a write also needs that system account to impersonate a user. |
 
 ## Revocation
 
