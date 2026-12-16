@@ -18,15 +18,22 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
 
+	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -70,6 +77,10 @@ func NewKubernetesClient() (client.Client, error) {
 	scheme := runtime.NewScheme()
 	if err := unikornv1.AddToScheme(scheme); err != nil {
 		return nil, fmt.Errorf("registering identity scheme: %w", err)
+	}
+
+	if err := corev1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("registering core scheme: %w", err)
 	}
 
 	cli, err := client.New(config, client.Options{Scheme: scheme})
@@ -207,4 +218,83 @@ func ClaimOrganizationSSO(ctx context.Context, cli client.Client, namespace, nam
 	}
 
 	return cleanup, nil
+}
+
+// IssueClientCertificate asks cert-manager for a client certificate with the
+// given common name, signed by the unikorn-client-issuer ClusterIssuer that the
+// ingress trusts, and returns it when it is ready.  The cleanup is never nil,
+// also on error, and suits DeferCleanup: it deletes the Certificate and its
+// Secret, because cert-manager keeps the Secret when the Certificate goes.  The
+// name must be unique to the run, because the cleanup deletes by name.
+func IssueClientCertificate(ctx context.Context, cli client.Client, namespace, name, commonName string) (tls.Certificate, func() error, error) {
+	certificate := &unstructured.Unstructured{}
+	certificate.SetGroupVersionKind(schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "Certificate"})
+	certificate.SetNamespace(namespace)
+	certificate.SetName(name)
+	certificate.Object["spec"] = map[string]any{
+		"secretName": name + "-tls",
+		"commonName": commonName,
+		"duration":   "1h",
+		"issuerRef": map[string]any{
+			"name":  "unikorn-client-issuer",
+			"kind":  "ClusterIssuer",
+			"group": "cert-manager.io",
+		},
+	}
+
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-tls"}}
+
+	cleanup := func() error {
+		for _, object := range []client.Object{certificate, secret} {
+			if err := cli.Delete(context.WithoutCancel(ctx), object); err != nil && !kerrors.IsNotFound(err) {
+				return fmt.Errorf("deleting %s/%s: %w", namespace, object.GetName(), err)
+			}
+		}
+
+		return nil
+	}
+
+	if err := cli.Create(ctx, certificate); err != nil {
+		return tls.Certificate{}, cleanup, fmt.Errorf("creating certificate %s/%s: %w", namespace, name, err)
+	}
+
+	if err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Minute, true, certificateReady(cli, certificate)); err != nil {
+		return tls.Certificate{}, cleanup, fmt.Errorf("waiting for certificate %s/%s: %w", namespace, name, err)
+	}
+
+	if err := cli.Get(ctx, client.ObjectKeyFromObject(secret), secret); err != nil {
+		return tls.Certificate{}, cleanup, fmt.Errorf("reading secret %s/%s: %w", namespace, secret.Name, err)
+	}
+
+	pair, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
+	if err != nil {
+		return tls.Certificate{}, cleanup, fmt.Errorf("parsing certificate %s/%s: %w", namespace, name, err)
+	}
+
+	return pair, cleanup, nil
+}
+
+// certificateReady returns a poll condition that holds when the cert-manager
+// Certificate has the Ready condition set to True.  A missing Certificate is
+// not ready yet.
+func certificateReady(cli client.Client, certificate *unstructured.Unstructured) wait.ConditionWithContextFunc {
+	return func(ctx context.Context) (bool, error) {
+		current := &unstructured.Unstructured{}
+		current.SetGroupVersionKind(certificate.GroupVersionKind())
+
+		if err := cli.Get(ctx, client.ObjectKeyFromObject(certificate), current); err != nil {
+			return false, client.IgnoreNotFound(err)
+		}
+
+		conditions, _, _ := unstructured.NestedSlice(current.Object, "status", "conditions")
+
+		for _, condition := range conditions {
+			fields, ok := condition.(map[string]any)
+			if ok && fields["type"] == "Ready" && fields["status"] == "True" {
+				return true, nil
+			}
+		}
+
+		return false, nil
+	}
 }

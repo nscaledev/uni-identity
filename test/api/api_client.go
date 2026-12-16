@@ -20,11 +20,16 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -33,6 +38,7 @@ import (
 	coreclient "github.com/unikorn-cloud/core/pkg/testing/client"
 	"github.com/unikorn-cloud/identity/pkg/ids"
 	identityopenapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
 // GinkgoLogger implements the Logger interface for Ginkgo tests.
@@ -49,6 +55,11 @@ type APIClient struct {
 	config    *TestConfig
 	baseURL   string
 	endpoints *Endpoints
+	// transport, when set, replaces http.DefaultTransport for generated calls.
+	transport http.RoundTripper
+	// impersonatedPrincipal, when set, is the encoded X-Principal header.
+	// Generated calls then also send X-Impersonate: true.
+	impersonatedPrincipal string
 }
 
 func tokenExchangeGrantType() string {
@@ -107,6 +118,54 @@ func NewAPIClientWithConfig(config *TestConfig) *APIClient {
 	return newAPIClientWithConfig(config, config.BaseURL)
 }
 
+// ErrNoCACertificate is returned when a CA file holds no PEM certificate.
+var ErrNoCACertificate = errors.New("no certificate in CA file")
+
+// NewImpersonatingAPIClient builds a client that authenticates as a system
+// account with an mTLS client certificate and impersonates the user with the
+// given subject in the test organization, as the organization service does.
+// It sends no bearer token: with one, the server authenticates the token and
+// not the certificate.  caCertPath names the PEM file of the ingress CA; empty
+// means the system roots.
+func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
+	tlsConfig := &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS12,
+	}
+
+	if caCertPath != "" {
+		caCert, err := os.ReadFile(caCertPath)
+		if err != nil {
+			return nil, fmt.Errorf("reading CA file %s: %w", caCertPath, err)
+		}
+
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caCert) {
+			return nil, fmt.Errorf("%w: %s", ErrNoCACertificate, caCertPath)
+		}
+
+		tlsConfig.RootCAs = pool
+	}
+
+	data, err := json.Marshal(principal.Principal{
+		OrganizationIDs: []string{config.OrgID},
+		Type:            identityopenapi.User,
+		Actor:           subject,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encoding principal: %w", err)
+	}
+
+	clientConfig := *config
+	clientConfig.AuthToken = ""
+
+	client := newAPIClientWithConfig(&clientConfig, clientConfig.BaseURL)
+	client.transport = &http.Transport{TLSClientConfig: tlsConfig}
+	client.impersonatedPrincipal = base64.RawURLEncoding.EncodeToString(data)
+
+	return client, nil
+}
+
 // common constructor logic.
 func newAPIClientWithConfig(config *TestConfig, baseURL string) *APIClient {
 	coreClient := coreclient.NewAPIClient(baseURL, config.AuthToken, config.RequestTimeout, &GinkgoLogger{})
@@ -124,17 +183,22 @@ func newAPIClientWithConfig(config *TestConfig, baseURL string) *APIClient {
 // generated builds the code-generated OpenAPI client against the same base URL,
 // timeout and bearer token as the hand-rolled methods.  It gives tests the
 // generated response structs (JSON200, JSON403, ...) instead of raw bytes.
-// The HTTP client deliberately leaves Transport nil so it picks up any
+// A client without its own transport leaves Transport nil, so it picks up any
 // http.DefaultTransport the suite has patched for the self-signed ingress CA.
 func (c *APIClient) generated() (*identityopenapi.ClientWithResponses, error) {
 	authToken := c.config.AuthToken
 
 	client, err := identityopenapi.NewClientWithResponses(
 		c.baseURL,
-		identityopenapi.WithHTTPClient(&http.Client{Timeout: c.config.RequestTimeout}),
+		identityopenapi.WithHTTPClient(&http.Client{Timeout: c.config.RequestTimeout, Transport: c.transport}),
 		identityopenapi.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
 			if authToken != "" {
 				req.Header.Set("Authorization", "Bearer "+authToken)
+			}
+
+			if c.impersonatedPrincipal != "" {
+				req.Header.Set(principal.Header, c.impersonatedPrincipal)
+				req.Header.Set(principal.ImpersonateHeader, "true")
 			}
 
 			return nil
