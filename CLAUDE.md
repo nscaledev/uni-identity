@@ -28,12 +28,13 @@ make generate
 make test-unit
 ```
 
-`make` builds, tests and generates code with the Go version that the `go` directive of `go.mod`
-names, which is the version CI installs. The Makefile sets `GOTOOLCHAIN` to that version unless
-the environment or the make command line sets it; a value set only with `go env -w` does not
-override it. Keep that default for this checklist: generated files, such as the gzip stream in
-`pkg/openapi/schema.go`, differ between Go releases, so a regeneration with another Go leaves a
-dirty tree.
+`make` builds, tests and generates code with the Go version that the `go`
+directive of `go.mod` names. CI installs the same version. The Makefile sets
+`GOTOOLCHAIN` to that version when the environment and the make command line
+do not set it. A value set only with `go env -w` does not override it. Keep
+that default for this checklist. Generated files, such as the gzip stream in
+`pkg/openapi/schema.go`, differ between Go releases. A regeneration with
+another Go therefore leaves a dirty tree.
 
 ## Test Writing
 
