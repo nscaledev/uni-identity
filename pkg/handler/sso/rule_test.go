@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/unikorn-cloud/core/pkg/constants"
-	"github.com/unikorn-cloud/core/pkg/server/errors"
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
 	"github.com/unikorn-cloud/identity/pkg/handler/sso"
 
@@ -82,11 +81,34 @@ func TestValidateDefaultGroupRoles(t *testing.T) {
 			role: newRole("lookalike", unikornv1.RoleScopes{
 				Organization: []unikornv1.RoleScope{{Name: "identityx:foo", Operations: []unikornv1.Operation{unikornv1.Create}}},
 			}),
+			messages: []string{`"lookalike"`, "grants create on identityx:foo at organization scope"},
 		},
 		{
 			name: "read only role named administrator",
 			role: newRole("administrator", unikornv1.RoleScopes{
 				Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: readOnly}},
+			}),
+		},
+		{
+			name: "region write at project scope",
+			role: newRole("region-writer", unikornv1.RoleScopes{
+				Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: readOnly}},
+				Project:      []unikornv1.RoleScope{{Name: "region:networks:v2", Operations: []unikornv1.Operation{unikornv1.Read, unikornv1.Create}}},
+			}),
+			messages: []string{`"region-writer"`, "grants create on region:networks:v2 at project scope"},
+		},
+		{
+			name: "image write at organization scope",
+			role: newRole("image-writer", unikornv1.RoleScopes{
+				Organization: []unikornv1.RoleScope{{Name: "region:images", Operations: []unikornv1.Operation{unikornv1.Read, unikornv1.Delete}}},
+			}),
+			messages: []string{`"image-writer"`, "grants delete on region:images at organization scope"},
+		},
+		{
+			name: "read only on every service",
+			role: newRole("everywhere-reader", unikornv1.RoleScopes{
+				Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: readOnly}, {Name: "region:images", Operations: readOnly}},
+				Project:      []unikornv1.RoleScope{{Name: "region:networks:v2", Operations: readOnly}, {Name: "compute:instances", Operations: readOnly}},
 			}),
 		},
 	}
@@ -103,7 +125,7 @@ func TestValidateDefaultGroupRoles(t *testing.T) {
 			}
 
 			require.Error(t, err)
-			require.True(t, errors.IsBadRequest(err))
+			require.ErrorIs(t, err, sso.ErrRoleNotReadOnly)
 
 			for _, message := range test.messages {
 				require.ErrorContains(t, err, message)
@@ -170,17 +192,21 @@ func TestValidateDefaultGroupRolesSeededRoles(t *testing.T) {
 		})
 	}
 
-	for _, key := range []string{"user", "reader", "auditor"} {
+	for _, key := range []string{"reader", "auditor"} {
 		require.NoError(t, sso.ValidateDefaultGroupRoles([]unikornv1.Role{role(key)}), key)
 	}
 
-	err = sso.ValidateDefaultGroupRoles([]unikornv1.Role{role("administrator")})
-	require.Error(t, err)
-	require.True(t, errors.IsBadRequest(err))
-	require.ErrorContains(t, err, `"administrator"`)
+	// The join adds an SSO user to the default group with the authority of the
+	// organization service, and accepts exactly the groups that pass this rule.
+	// The seeded user role writes on region, storage, kubernetes and compute,
+	// so the join cannot grant it, and the SSO write refuses it.
+	for _, key := range []string{"user", "project-administrator", "administrator"} {
+		err := sso.ValidateDefaultGroupRoles([]unikornv1.Role{role(key)})
+		require.ErrorIs(t, err, sso.ErrRoleNotReadOnly, key)
+		require.ErrorContains(t, err, `"`+key+`"`)
+	}
 
 	// The rule inspects every role, not the first.
 	err = sso.ValidateDefaultGroupRoles([]unikornv1.Role{role("reader"), role("administrator")})
-	require.Error(t, err)
-	require.True(t, errors.IsBadRequest(err))
+	require.ErrorIs(t, err, sso.ErrRoleNotReadOnly)
 }

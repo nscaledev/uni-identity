@@ -63,6 +63,12 @@ const (
 	ssoAdministratorRole     = "6f2a1b0c-9d8e-4f7a-9b5c-4d3e2f1a0b9c"
 	ssoMissingRole           = "0c9b8a7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d"
 	ssoEndpointName          = "identity:organizations/sso"
+
+	ssoOtherOrganization          = "3b4c5d6e-7f8a-4b9c-8d0e-1f2a3b4c5d6f"
+	ssoOtherOrganizationNamespace = "organization-sso-other"
+	ssoRegionWriterGroup          = "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b"
+	ssoForeignGroup               = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6e"
+	ssoRegionWriterRole           = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0e"
 )
 
 // errSSOStoreUnavailable is the failure that the interceptors inject.
@@ -175,8 +181,19 @@ func ssoGroup(id string, roleIDs ...string) *unikornv1.Group {
 	}
 }
 
+// ssoForeignGroupObject is a group with a read-only role in another
+// organization: only its organization makes it unfit as a default group.
+func ssoForeignGroupObject() *unikornv1.Group {
+	group := ssoGroup(ssoForeignGroup, ssoUserRole)
+	group.Namespace = ssoOtherOrganizationNamespace
+	group.Labels[constants.OrganizationLabel] = ssoOtherOrganization
+
+	return group
+}
+
 // ssoObjects is the fixture estate: a provisioned and an unprovisioned
-// organization, a user role and an administrator role, and three groups.
+// organization, a reader, an administrator and a region writer role, four groups
+// of the organization and one group of another organization.
 func ssoObjects() []client.Object {
 	return []client.Object{
 		&unikornv1.Organization{
@@ -186,16 +203,22 @@ func ssoObjects() []client.Object {
 		&unikornv1.Organization{
 			ObjectMeta: metav1.ObjectMeta{Namespace: ssoIdentityNamespace, Name: ssoUnprovisioned},
 		},
-		ssoRole(ssoUserRole, "user", unikornv1.RoleScopes{
+		ssoRole(ssoUserRole, "reader", unikornv1.RoleScopes{
 			Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: []unikornv1.Operation{unikornv1.Read}}},
 			Project:      []unikornv1.RoleScope{{Name: "identity:projects", Operations: []unikornv1.Operation{unikornv1.Read}}},
 		}),
 		ssoRole(ssoAdministratorRole, "administrator", unikornv1.RoleScopes{
 			Organization: []unikornv1.RoleScope{{Name: "identity:users", Operations: []unikornv1.Operation{unikornv1.Create, unikornv1.Read, unikornv1.Update, unikornv1.Delete}}},
 		}),
+		ssoRole(ssoRegionWriterRole, "region-writer", unikornv1.RoleScopes{
+			Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: []unikornv1.Operation{unikornv1.Read}}},
+			Project:      []unikornv1.RoleScope{{Name: "region:networks:v2", Operations: []unikornv1.Operation{unikornv1.Create, unikornv1.Read, unikornv1.Update, unikornv1.Delete}}},
+		}),
 		ssoGroup(ssoUserGroup, ssoUserRole),
 		ssoGroup(ssoAdministratorGroup, ssoAdministratorRole),
 		ssoGroup(ssoDanglingGroup, ssoMissingRole),
+		ssoGroup(ssoRegionWriterGroup, ssoRegionWriterRole),
+		ssoForeignGroupObject(),
 	}
 }
 
@@ -1036,20 +1059,20 @@ func TestSSOValidation(t *testing.T) {
 	}
 
 	tests := []struct {
-		name     string
-		body     *openapi.OrganizationSSOWrite
-		status   int
-		contains []string
+		name        string
+		body        *openapi.OrganizationSSOWrite
+		status      int
+		description string
 	}{
-		{"trial without a connection", withState(openapi.OrganizationSSOStateTrial, nil, nil), http.StatusBadRequest, nil},
-		{"enabled with an empty connection", withState(openapi.OrganizationSSOStateEnabled, ssoString(""), nil), http.StatusBadRequest, nil},
-		{"enforced with an empty connection", withState(openapi.OrganizationSSOStateEnforced, ssoString(""), nil), http.StatusBadRequest, nil},
-		{"enforced with a connection", withState(openapi.OrganizationSSOStateEnforced, ssoString("con_1"), nil), http.StatusCreated, nil},
-		{"none without a connection", withState(openapi.OrganizationSSOStateNone, nil, nil), http.StatusCreated, nil},
-		{"missing default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoMissingGroup)), http.StatusBadRequest, nil},
-		{"administrator default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoAdministratorGroup)), http.StatusBadRequest, []string{"administrator", "identity:users"}},
-		{"dangling default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoDanglingGroup)), http.StatusBadRequest, []string{ssoMissingRole}},
-		{"user default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoUserGroup)), http.StatusCreated, nil},
+		{"trial without a connection", withState(openapi.OrganizationSSOStateTrial, nil, nil), http.StatusBadRequest, "connectionId is required when the state is trial"},
+		{"enabled with an empty connection", withState(openapi.OrganizationSSOStateEnabled, ssoString(""), nil), http.StatusBadRequest, "connectionId is required when the state is enabled"},
+		{"enforced with an empty connection", withState(openapi.OrganizationSSOStateEnforced, ssoString(""), nil), http.StatusBadRequest, "connectionId is required when the state is enforced"},
+		{"enforced with a connection", withState(openapi.OrganizationSSOStateEnforced, ssoString("con_1"), nil), http.StatusCreated, ""},
+		{"none without a connection", withState(openapi.OrganizationSSOStateNone, nil, nil), http.StatusCreated, ""},
+		{"missing default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoMissingGroup)), http.StatusBadRequest, sso.InvalidDefaultGroupDescription},
+		{"administrator default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoAdministratorGroup)), http.StatusBadRequest, sso.InvalidDefaultGroupDescription},
+		{"dangling default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoDanglingGroup)), http.StatusBadRequest, sso.InvalidDefaultGroupDescription},
+		{"read-only default group", withState(openapi.OrganizationSSOStateNone, nil, ssoString(ssoUserGroup)), http.StatusCreated, ""},
 	}
 
 	for _, test := range tests {
@@ -1067,10 +1090,68 @@ func TestSSOValidation(t *testing.T) {
 			}
 
 			out := ssoRequireError(t, w, test.status, coreopenapi.InvalidRequest)
-			for _, fragment := range test.contains {
-				require.Contains(t, out.ErrorDescription, fragment)
+			require.Equal(t, test.description, out.ErrorDescription)
+
+			ssoRequireNoRecord(t, store)
+		})
+	}
+}
+
+func TestSSODefaultGroupRefusalIsOneAnswer(t *testing.T) {
+	t.Parallel()
+
+	groups := []string{ssoMissingGroup, ssoForeignGroup, ssoDanglingGroup, ssoAdministratorGroup, ssoRegionWriterGroup}
+
+	for _, group := range groups {
+		t.Run("When a caller without read on groups names default group "+group+" it gets the one answer", func(t *testing.T) {
+			t.Parallel()
+
+			h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+			body := ssoTrial("con_1")
+			body.Spec.DefaultGroupId = ssoGroupID(t, group)
+
+			w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+			out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+			require.Equal(t, sso.InvalidDefaultGroupDescription, out.ErrorDescription)
+
+			for _, detail := range []string{"administrator", "region-writer", "identity:users", "region:networks:v2", ssoMissingRole, group} {
+				require.NotContains(t, out.ErrorDescription, detail)
 			}
 
+			ssoRequireNoRecord(t, store)
+		})
+	}
+}
+
+func TestSSODefaultGroupRefusalCause(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		group string
+		cause error
+	}{
+		{"a group that does not exist", ssoMissingGroup, sso.ErrGroupNotFound},
+		{"a group of another organization", ssoForeignGroup, sso.ErrGroupNotFound},
+		{"a group with a role that does not resolve", ssoDanglingGroup, sso.ErrRoleUnresolved},
+		{"a group with an identity write role", ssoAdministratorGroup, sso.ErrRoleNotReadOnly},
+		{"a group with a region write role", ssoRegionWriterGroup, sso.ErrRoleNotReadOnly},
+	}
+
+	for _, test := range tests {
+		t.Run("When the default group is "+test.name+" the refusal keeps its cause", func(t *testing.T) {
+			t.Parallel()
+
+			h, store := newSSOHandler(t, nil, ssoObjects()...)
+			ctx, _ := ssoContext(t, ssoImpersonated, ssoFullACL())
+
+			body := ssoTrial("con_1")
+			body.Spec.DefaultGroupId = ssoGroupID(t, test.group)
+
+			_, err := h.ssoClient().Create(ctx, ssoOrganizationID(t, ssoOrganization), body)
+			require.EqualError(t, err, sso.InvalidDefaultGroupDescription)
+			require.ErrorIs(t, err, test.cause)
 			ssoRequireNoRecord(t, store)
 		})
 	}
