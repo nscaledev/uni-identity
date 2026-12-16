@@ -99,6 +99,16 @@ func TestAllowCaller(t *testing.T) {
 			forbidWrite: true,
 		},
 		{
+			name: "system account, impersonate signal, service account principal",
+			ctx: func(base context.Context) context.Context {
+				ctx := authorization.NewContext(base, systemInfo)
+				ctx = principal.NewContext(ctx, &principal.Principal{Type: openapi.Service, Actor: "ci-robot"})
+
+				return principal.NewImpersonateContext(ctx)
+			},
+			forbidWrite: true,
+		},
+		{
 			name: "system account, impersonate signal, principal actor",
 			ctx: func(base context.Context) context.Context {
 				ctx := authorization.NewContext(base, systemInfo)

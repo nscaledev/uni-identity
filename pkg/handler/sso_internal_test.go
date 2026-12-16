@@ -610,6 +610,22 @@ func TestSSORefusedCallerKeepsItsDecision(t *testing.T) {
 	}
 }
 
+func TestSSOGetScopeCheckRunsBeforeGuard(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When a caller fails the scope check and the guard on GET it gets the scope check refusal", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoDirectUser, ssoOtherACL(), http.MethodGet, ssoOrganization, nil)
+		out := ssoRequireError(t, w, http.StatusForbidden, coreopenapi.Forbidden)
+		require.Contains(t, out.ErrorDescription, "operation is not allowed by rbac")
+		require.Contains(t, out.ErrorDescription, ssoEndpointName)
+		require.NotContains(t, out.ErrorDescription, "the SSO API admits only")
+	})
+}
+
 func TestSSOCreate(t *testing.T) {
 	t.Parallel()
 
