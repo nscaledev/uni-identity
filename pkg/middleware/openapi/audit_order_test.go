@@ -72,24 +72,22 @@ func (refusingACLAuthorizer) GetACL(context.Context, string) (*identityapi.Acl, 
 	return nil, errACL
 }
 
-// outermostAudit serves the real identity schema with audit outside the
-// validator, the order where a request the validator rejects still reaches
-// audit, and returns where its records land.
-func outermostAudit(t *testing.T, authorizer openapi.Authorizer) (http.Handler, *auditSink) {
+// validatorBehind serves the real identity schema with the given middleware
+// outside the validator.  The groups handler must not run, so every request
+// the test sends has to be rejected by the validator.
+func validatorBehind(t *testing.T, outer func(http.Handler) http.Handler, authorizer openapi.Authorizer) http.Handler {
 	t.Helper()
 
 	schema, err := helpers.NewSchema(identityapi.GetSwagger)
 	require.NoError(t, err)
 
-	sink := &auditSink{}
-
 	r := chi.NewRouter()
 	r.Use(routeresolver.New(schema).Middleware)
-	r.Use(audit.New("identity", "test", sink).Middleware)
+	r.Use(outer)
 
 	options := &openapi.Options{}
 
-	flags := pflag.NewFlagSet("audit", pflag.ContinueOnError)
+	flags := pflag.NewFlagSet("validator", pflag.ContinueOnError)
 	options.AddFlags(flags)
 
 	require.NoError(t, flags.Parse(nil))
@@ -100,7 +98,18 @@ func outermostAudit(t *testing.T, authorizer openapi.Authorizer) (http.Handler, 
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 
-	return r, sink
+	return r
+}
+
+// outermostAudit serves the real identity schema with audit outside the
+// validator, the order where a request the validator rejects still reaches
+// audit, and returns where its records land.
+func outermostAudit(t *testing.T, authorizer openapi.Authorizer) (http.Handler, *auditSink) {
+	t.Helper()
+
+	sink := &auditSink{}
+
+	return validatorBehind(t, audit.New("identity", "test", sink).Middleware, authorizer), sink
 }
 
 const groupsPath = "/api/v1/organizations/" + membershipOrganizationID + "/groups"
@@ -245,33 +254,18 @@ func TestValidatorHoldsAPrincipalOnlyForASystemAccount(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			schema, err := helpers.NewSchema(identityapi.GetSwagger)
-			require.NoError(t, err)
-
-			options := &openapi.Options{}
-
-			flags := pflag.NewFlagSet("holder", pflag.ContinueOnError)
-			options.AddFlags(flags)
-
-			require.NoError(t, flags.Parse(nil))
-
 			var holder *authorization.Holder
 
-			r := chi.NewRouter()
-			r.Use(routeresolver.New(schema).Middleware)
-			r.Use(func(next http.Handler) http.Handler {
+			capture := func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					ctx, h := authorization.NewHolderContext(r.Context())
 					holder = h
 
 					next.ServeHTTP(w, r.WithContext(ctx))
 				})
-			})
-			r.Use(openapi.NewValidator(options, accountAuthorizer{accountType: test.accountType}).Middleware)
-			r.Post("/api/v1/organizations/{organizationID}/groups", func(w http.ResponseWriter, _ *http.Request) {
-				t.Error("the handler must not run for a rejected request")
-				w.WriteHeader(http.StatusInternalServerError)
-			})
+			}
+
+			handler := validatorBehind(t, capture, accountAuthorizer{accountType: test.accountType})
 
 			req := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
 			req.Header.Set("Content-Type", "application/json")
@@ -281,7 +275,7 @@ func TestValidatorHoldsAPrincipalOnlyForASystemAccount(t *testing.T) {
 			addPrincipalHeaderForActor(t, req, principalActor)
 
 			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
+			handler.ServeHTTP(w, req)
 
 			require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
 			require.NotNil(t, holder)

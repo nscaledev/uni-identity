@@ -945,7 +945,6 @@ func TestImpersonatedRecordOmitsAnUntypedPrincipalType(t *testing.T) {
 	_, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, "", true))
 
 	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com"}}`, encoded)
-	require.NotContains(t, encoded, `"type"`)
 }
 
 // A principal that only attributes the call, with no impersonation, leaves the
