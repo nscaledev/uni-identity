@@ -72,6 +72,8 @@ const (
 	validatedBodyURL = "https://localhost/token"
 	// requiredParameterURL is a URL with a required query parameter.
 	requiredParameterURL = "https://localhost/search"
+	// publicURL is a URL that requires no authentication.
+	publicURL = "https://localhost/public"
 	// secretToken is a sentinel to track credentials in the request body
 	// leaking back out again.
 	secretToken = "not-for-your-eyes"
@@ -320,10 +322,16 @@ func getSchema(t *testing.T) *helpers.Schema {
 func getMux(t *testing.T, authorizer openapi.Authorizer, handler *handler) http.Handler {
 	t.Helper()
 
-	options := &openapi.Options{
-		ACLCacheSize:    1,
-		ACLCacheTimeout: time.Minute,
-	}
+	return getMuxWithOptions(t, &openapi.Options{}, authorizer, handler)
+}
+
+// getMuxWithOptions is getMux with the given validator options.  It sets the ACL cache
+// options of the options.
+func getMuxWithOptions(t *testing.T, options *openapi.Options, authorizer openapi.Authorizer, handler *handler) http.Handler {
+	t.Helper()
+
+	options.ACLCacheSize = 1
+	options.ACLCacheTimeout = time.Minute
 
 	routeresolver := routeresolver.New(getSchema(t))
 	validator := openapi.NewValidator(options, authorizer)
@@ -334,6 +342,10 @@ func getMux(t *testing.T, authorizer openapi.Authorizer, handler *handler) http.
 
 	r.Group(func(r chi.Router) {
 		r.Get("/protected", http.HandlerFunc(handler.ServeHTTP))
+	})
+
+	r.Group(func(r chi.Router) {
+		r.Get("/public", http.HandlerFunc(handler.ServeHTTP))
 	})
 
 	r.Group(func(r chi.Router) {

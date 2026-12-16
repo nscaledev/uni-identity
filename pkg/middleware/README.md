@@ -11,7 +11,8 @@ It is responsible for taking:
 
 - transport facts
 - token facts
-- client certificate facts
+- client certificate facts, including a relayed client certificate that the
+  validator checked
 - delegated principal facts
 - authorization and ACL facts
 
@@ -31,7 +32,7 @@ At a high level, the middleware stack is responsible for:
   propagation, ACL resolution, request validation, and response validation are assembled into a
   single request pipeline
 - [`authorization`](./authorization/README.md) carries normalized authorization facts such as token,
-  userinfo, account type, and propagated client certificate context
+  userinfo, account type, and the client certificate that the request acts with
 - [`audit`](./audit/README.md) turns that normalized context into selective write-path audit events
 
 ## Architecture Role

@@ -164,6 +164,12 @@ Authentication is handled through two primary paths:
   certificate, and delegated principal context is propagated explicitly when a service acts on
   behalf of a user.
 
+A service that calls on behalf of another service can relay that service's
+client certificate. Identity honours it only from a service on the relayer list
+(chart value `clientCertificateRelayers`) and only when the client CA signed it.
+See
+[`pkg/middleware/openapi`](pkg/middleware/openapi/README.md#relayed-client-certificates).
+
 Identity keeps actor identity, delegated principal, and effective authority separate. When a
 service acts on behalf of a principal, downstream authorization can be limited by the intersection
 of service authority and principal authority.
@@ -401,6 +407,9 @@ The X.509 certificate must be signed by the trusted client CA (typically issued 
 `unikorn-client-issuer` managed by cert-manager).
 The X.509 Common Name (CN) encoded in the certificate is the key to the system-account mapping e.g.
 `unikorn-kubernetes`.
+The CN comes from the direct client certificate, or from a relayed certificate
+that a listed relayer sent and the client CA signed (see
+[`pkg/middleware/openapi`](pkg/middleware/openapi/README.md#relayed-client-certificates)).
 The mapped value references a role name that is either installed by default, or created
 specifically for your service.
 

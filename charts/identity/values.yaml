@@ -248,6 +248,24 @@ globalGroupRoleBindings: []
 #    group: Support Engineering
 #    roles: [support-quota-editor]
 
+# Services that can relay the client certificate of another service to identity,
+# in the Unikorn-Client-Certificate header, when they call identity on behalf of
+# that service. Each entry is the common name (CN) of the client certificate of a
+# relaying service. Identity honours a relayed certificate only from a direct
+# caller on this list, and only when the client CA verifies the relayed
+# certificate. A relay header that holds the caller's own certificate is a
+# direct call. Identity refuses each other relayed certificate. An empty list
+# lets no caller relay. Names are matched exactly.
+clientCertificateRelayers:
+- unikorn-region
+- unikorn-kubernetes
+- unikorn-compute
+- unikorn-reservation
+- unikorn-hpc-fabric-manager
+- unikorn-auth0-api
+- nks-core
+- unikorn-kms-core
+
 # System accounts map X.509 Common Names to roles.
 systemAccounts:
   unikorn-region: region-service

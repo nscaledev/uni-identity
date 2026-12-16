@@ -14,15 +14,22 @@ Its main responsibilities are:
 
 - carry normalized authorization information in request context
 - distinguish user, service account, and system account request modes
-- propagate the originating client certificate through an internal service chain when needed
+- carry the client certificate that the request acts with in the context, and
+  write it into the relay header of an outbound call with `InjectClientCert`
 
 ## Invariants
 
 - `Info` is the canonical request-local authorization payload.
 - Authorization facts are set once by trusted middleware and then consumed downstream.
-- The propagated client certificate is carried verbatim from the trusted ingress/service chain
-  headers and is used primarily for certificate-bound token handling.
-- Client certificate propagation is contextual and explicit, not global process state.
+- The validator in `pkg/middleware/openapi` is the only reader of the relay
+  header. It puts a relayed certificate into the context only from a listed
+  relayer whose relayed certificate the client CA signed (see [Relayed Client
+  Certificates](../openapi/README.md#relayed-client-certificates)).
+- This package defines the header name `ClientCertificateHeader` and the context
+  helpers. It does not read the header.
+- The certificate in the context is the escaped PEM text of the accepted header,
+  verbatim. The system-account check and the bound-token check use it.
+- The certificate is request context, not process state.
 - This package does not itself authenticate the request; it carries the results of authentication.
 - `Holder` carries the caller out of authentication to a middleware that runs outside it, such as
   audit: authentication adds the caller to a context that only reaches inward. It is filled once,
@@ -33,8 +40,9 @@ Its main responsibilities are:
 
 - The package is intentionally small, but it sits on a trust boundary because downstream packages
   assume the information here has already been normalized by trusted middleware.
-- The client certificate propagation model depends on the surrounding ingress and middleware
-  invariants that prevent end-user spoofing of internal certificate headers.
+- A relayed certificate is only as trustworthy as the relayer list and the
+  client CA file of the service. An importing service with an empty list
+  accepts no relay.
 - Incorrect or missing context population here breaks later principal, RBAC, and audit behaviour.
 
 ## Related Documentation

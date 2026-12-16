@@ -76,6 +76,16 @@ type Options struct {
 
 	// ACLCacheTimeout defines how long to retain an ACL before refreshing.
 	ACLCacheTimeout time.Duration
+
+	// ClientCertificateRelayers lists the common names of the client certificates
+	// whose services can relay the client certificate of another service.  Empty
+	// means that no caller can relay.
+	ClientCertificateRelayers []string
+
+	// ClientCertificateCAFile is the path of a PEM file that holds the client CA,
+	// which must sign a relayed client certificate.  Empty means that each relayed
+	// client certificate is refused.
+	ClientCertificateCAFile string
 }
 
 func (o *Options) AddFlags(f *pflag.FlagSet) {
@@ -83,6 +93,8 @@ func (o *Options) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&o.runtimeSchemaValidationPanic, "runtime-schema-validation-panic", true, "Enables a panic on OpenAPI schema response validation error")
 	f.IntVar(&o.ACLCacheSize, "acl-cache-size", 1<<16, "Size of the ACL cache")
 	f.DurationVar(&o.ACLCacheTimeout, "acl-cache-timeout", time.Minute, "Duration to cache ACLs for")
+	f.StringSliceVar(&o.ClientCertificateRelayers, "client-certificate-relayers", nil, "Common names of the client certificates whose services can relay the client certificate of another service")
+	f.StringVar(&o.ClientCertificateCAFile, "client-certificate-ca-file", "", "Path of a PEM file that holds the client CA that must sign a relayed client certificate")
 }
 
 // authorizationInfo is request local storage to propagate authorization
@@ -251,11 +263,9 @@ func (v *Validator) validateAuthentication(ctx context.Context, input *openapi3f
 	request := input.RequestValidationInput.Request
 
 	// Handle mTLS.
-	// NOTE: Be VERY careful here, when service B is relaying service A's certificate to the
-	// identity service, it does so via a custom header, and this can be spoofed very easily
-	// by a mailicious actor.  We must ensure this was propagated over mTLS to establish trust
-	// with the relaying party, as the ingress controller will not allow those headers to
-	// be set by an end user.  Failure to do so will result in a privilege escalation.
+	// The client certificate in the context is the direct certificate, or a relayed
+	// certificate that validateAndAuthorize accepted: the direct caller is a listed
+	// relayer and the client CA signed it.  Its common name names the system account.
 	if !hasHTTPAuthorization(request) {
 		// This ensures the connection is over MTLS.
 		if _, err := util.GetClientCertificateHeader(request.Header); err != nil {
@@ -607,23 +617,25 @@ func (v *Validator) extractOrGeneratePrincipal(ctx context.Context, r *http.Requ
 }
 
 // validateAndAuthorize performs OpenAPI schema validation of the request, and also
-// triggers an authentication callback when the APi is marked as requiring it.
+// triggers an authentication callback when the API is marked as requiring it.
+// Before that, it applies the relay rules of clientCertificate on every route.
 // This will read the request body from the original and replace it with a buffer.
 // As we are doing a shallow copy to inject authentication context information you
 // must use the returned request for the HTTP handlers.
 func (v *Validator) validateAndAuthorize(ctx context.Context, r *http.Request, route *routers.Route, params map[string]string) (*http.Request, *openapi3filter.ResponseValidationInput, error) {
-	// If mTLS is in use, then the access token *may* be bound to the X.509 private key,
-	// but only in the case where a service is using a client credentials grant.
-	// As all services act on behalf of clients, we only want the client certificate to
-	// be propagated to the identity service during authentication/token exchange and
-	// authorization (ACL call), otherwise you risk it being injected where it's not
-	// wanted.
-	authorizationCtx, err := authorization.ExtractClientCert(ctx, r.Header)
+	// The client certificate goes into the authentication context only: the
+	// system-account check and the bound-token check read it there.  The handler
+	// context does not get it, so it is not relayed where it is not wanted.
+	clientCert, err := v.clientCertificate(r)
 	if err != nil {
-		return nil, nil, errors.OAuth2InvalidRequest("certificate propagation failure").WithError(err)
+		return nil, nil, err
 	}
 
-	r = r.WithContext(authorizationCtx)
+	if clientCert != "" {
+		ctx = authorization.NewContextWithClientCert(ctx, clientCert)
+	}
+
+	r = r.WithContext(ctx)
 
 	responseValidationInput, err := v.validateRequest(r, route, params)
 	if err != nil {
