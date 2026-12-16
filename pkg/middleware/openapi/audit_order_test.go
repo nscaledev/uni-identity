@@ -237,49 +237,37 @@ func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
 	}
 }
 
-// The validator itself holds a principal only for a system account.  The audit
+// The validator holds an impersonated principal only for a system account.  A
+// service account that sends X-Impersonate leaves the holder empty.  The audit
 // record applies the same account-type test again, so the holder is read
 // directly to show the validator's own.
-func TestValidatorHoldsAPrincipalOnlyForASystemAccount(t *testing.T) {
+func TestValidatorHoldsNoPrincipalForAServiceAccount(t *testing.T) {
 	t.Parallel()
 
-	for _, test := range []struct {
-		name        string
-		accountType identityapi.AuthClaimsAcctype
-		expected    *principal.Principal
-	}{
-		{"system account", identityapi.System, &principal.Principal{Type: identityapi.User, Actor: principalActor}},
-		{"service account", identityapi.Service, nil},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
+	var holder *authorization.Holder
 
-			var holder *authorization.Holder
+	capture := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, h := authorization.NewHolderContext(r.Context())
+			holder = h
 
-			capture := func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					ctx, h := authorization.NewHolderContext(r.Context())
-					holder = h
-
-					next.ServeHTTP(w, r.WithContext(ctx))
-				})
-			}
-
-			handler := validatorBehind(t, capture, accountAuthorizer{accountType: test.accountType})
-
-			req := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set(principal.ImpersonateHeader, "true")
-			addAuthorizationHeader(t, req)
-			addCertificateHeader(t, req, true)
-			addPrincipalHeaderForActor(t, req, principalActor)
-
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, req)
-
-			require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
-			require.NotNil(t, holder)
-			require.Equal(t, test.expected, holder.Impersonated())
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+
+	handler := validatorBehind(t, capture, accountAuthorizer{accountType: identityapi.Service})
+
+	req := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(principal.ImpersonateHeader, "true")
+	addAuthorizationHeader(t, req)
+	addCertificateHeader(t, req, true)
+	addPrincipalHeaderForActor(t, req, principalActor)
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+	require.NotNil(t, holder)
+	require.Nil(t, holder.Impersonated())
 }
