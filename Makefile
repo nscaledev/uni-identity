@@ -60,6 +60,16 @@ SOURCES := $(shell find . -type f -name *.go) $(shell find . -type f -name *.tmp
 # Source files defining custom resource APIs
 APISRC = $(shell find pkg/apis -name [^z]*.go -type f)
 
+# Run the Go commands of every recipe with the Go version that the go
+# directive of go.mod names, which is the version CI installs. Generated files
+# depend on the Go that builds the generators: the gzip stream in
+# pkg/openapi/schema.go differs between Go releases. Go downloads that
+# toolchain when the local Go is a different version. Set GOTOOLCHAIN in the
+# environment or on the make command line to override it, for example
+# GOTOOLCHAIN=local to use the installed Go.
+GOTOOLCHAIN ?= go$(shell awk '$$1 == "go" { print $$2; exit }' go.mod)
+export GOTOOLCHAIN
+
 # Some bits about go.
 GOPATH := $(shell go env GOPATH)
 GOBIN := $(if $(shell go env GOBIN),$(shell go env GOBIN),$(GOPATH)/bin)
