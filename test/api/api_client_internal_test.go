@@ -28,6 +28,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,6 +141,63 @@ func TestNewImpersonatingAPIClientTrustsTheCAFile(t *testing.T) {
 
 	require.NotNil(t, transport.TLSClientConfig.RootCAs)
 	require.True(t, transport.TLSClientConfig.RootCAs.Equal(expected))
+	require.Equal(t, uint16(tls.VersionTLS12), transport.TLSClientConfig.MinVersion)
+}
+
+// The server reads the impersonated user from X-Principal only when
+// X-Impersonate is "true".  With a bearer token it authenticates the token and
+// not the certificate.  So each SSO call must send both headers and no
+// Authorization header, with the method and path of its route.
+func TestImpersonatingAPIClientSendsTheSSORequests(t *testing.T) {
+	t.Parallel()
+
+	type request struct {
+		method, path, principal, impersonate, authorization string
+	}
+
+	requests := make(chan request, 4)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- request{
+			method:        r.Method,
+			path:          r.URL.Path,
+			principal:     r.Header.Get(principal.Header),
+			impersonate:   r.Header.Get(principal.ImpersonateHeader),
+			authorization: r.Header.Get("Authorization"),
+		}
+
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	orgID := "6f1d9c5e-0b8a-4a57-9a3c-2f1e7d4b8c90"
+	config := &TestConfig{
+		BaseConfig: coreconfig.BaseConfig{BaseURL: server.URL, AuthToken: "bearer-must-not-be-sent"},
+		OrgID:      orgID,
+	}
+
+	client, err := NewImpersonatingAPIClient(config, tls.Certificate{}, "", "ci-user@nscale.test")
+	require.NoError(t, err)
+
+	payload := NewOrganizationSSOPayload()
+
+	_, err = client.GetOrganizationSSOWithResponse(t.Context(), orgID)
+	require.NoError(t, err)
+
+	_, err = client.CreateOrganizationSSOWithResponse(t.Context(), orgID, payload)
+	require.NoError(t, err)
+
+	_, err = client.UpdateOrganizationSSOWithResponse(t.Context(), orgID, payload)
+	require.NoError(t, err)
+
+	_, err = client.DeleteOrganizationSSOWithResponse(t.Context(), orgID)
+	require.NoError(t, err)
+
+	path := "/api/v1/organizations/" + orgID + "/sso"
+
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
+		require.Equal(t, request{method: method, path: path, principal: client.impersonatedPrincipal, impersonate: "true"}, <-requests)
+	}
 }
 
 func TestNewImpersonatingAPIClientRejectsACAFileWithoutACertificate(t *testing.T) {
