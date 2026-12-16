@@ -171,7 +171,9 @@ func InstallFixture(ctx context.Context, cli client.Client, object client.Object
 // spec never takes an unreadable record as absent.  When the record is absent,
 // it returns a cleanup for DeferCleanup.  The cleanup deletes the record only
 // when its connection ID starts with TestConnectionIDPrefix: a record that
-// another party creates while the spec runs stays.
+// another party creates while the spec runs stays.  The delete carries the
+// resource version that the cleanup read, so a record that changes between the
+// read and the delete also stays.
 func ClaimOrganizationSSO(ctx context.Context, cli client.Client, namespace, name string) (func() error, error) {
 	key := client.ObjectKey{Namespace: namespace, Name: name}
 
@@ -196,7 +198,12 @@ func ClaimOrganizationSSO(ctx context.Context, cli client.Client, namespace, nam
 			return nil
 		}
 
-		return client.IgnoreNotFound(cli.Delete(ctx, record))
+		err := cli.Delete(ctx, record, client.Preconditions{ResourceVersion: &record.ResourceVersion})
+		if kerrors.IsConflict(err) {
+			return nil
+		}
+
+		return client.IgnoreNotFound(err)
 	}
 
 	return cleanup, nil

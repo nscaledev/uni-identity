@@ -138,8 +138,9 @@ func (b *GroupPayloadBuilder) Build() identityopenapi.GroupWrite {
 }
 
 // TestConnectionIDPrefix starts every SSO connection ID that the suite sends.
-// A real connection ID never starts with it, so a cleanup can tell a record
-// that the suite made from a record of another party.
+// An identity provider connection ID is "con_" followed by letters and digits,
+// with no "-", so it never starts with this prefix.  A cleanup relies on that
+// to tell a record that the suite made from a record of another party.
 const TestConnectionIDPrefix = "con_sso-"
 
 // NewOrganizationSSOPayload returns a valid SSO configuration payload in the

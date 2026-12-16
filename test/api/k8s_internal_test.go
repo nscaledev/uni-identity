@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,9 +44,9 @@ func ssoScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
-func ssoRecord(namespace, name, connectionID string) *unikornv1.OrganizationSSO {
+func ssoRecord(name, connectionID string) *unikornv1.OrganizationSSO {
 	return &unikornv1.OrganizationSSO{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "org-ns", Name: name},
 		Spec: unikornv1.OrganizationSSOSpec{
 			State:        unikornv1.OrganizationSSOStateTrial,
 			ConnectionID: &connectionID,
@@ -60,7 +61,7 @@ func ssoRecord(namespace, name, connectionID string) *unikornv1.OrganizationSSO 
 func TestClaimOrganizationSSORefusesAPresentRecord(t *testing.T) {
 	t.Parallel()
 
-	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithObjects(ssoRecord("org-ns", "sso-present", "con_A1b2C3d4E5f6G7h8")).Build()
+	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithObjects(ssoRecord("sso-present", "con_A1b2C3d4E5f6G7h8")).Build()
 
 	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso-present")
 	require.ErrorIs(t, err, ErrOrganizationSSOExists)
@@ -104,13 +105,65 @@ func TestClaimOrganizationSSOCleanupDeletesOnlyTestRecords(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, cleanup(), "no record is not an error")
 
-	foreign := ssoRecord("org-ns", "sso", "con_A1b2C3d4E5f6G7h8")
+	foreign := ssoRecord("sso", "con_A1b2C3d4E5f6G7h8")
 	require.NoError(t, cli.Create(t.Context(), foreign))
 	require.NoError(t, cleanup())
 	require.NoError(t, cli.Get(t.Context(), key, &unikornv1.OrganizationSSO{}), "a record of another party must stay")
 
 	require.NoError(t, cli.Delete(t.Context(), foreign))
-	require.NoError(t, cli.Create(t.Context(), ssoRecord("org-ns", "sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")))
+	require.NoError(t, cli.Create(t.Context(), ssoRecord("sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")))
 	require.NoError(t, cleanup())
 	require.True(t, kerrors.IsNotFound(cli.Get(t.Context(), key, &unikornv1.OrganizationSSO{})), "a record that the suite made must go")
+
+	noConnection := &unikornv1.OrganizationSSO{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "org-ns", Name: "sso"},
+		Spec:       unikornv1.OrganizationSSOSpec{State: unikornv1.OrganizationSSOStateNone},
+	}
+	require.NoError(t, cli.Create(t.Context(), noConnection))
+	require.NoError(t, cleanup())
+	require.NoError(t, cli.Get(t.Context(), key, &unikornv1.OrganizationSSO{}), "a record without a connection ID must stay")
+}
+
+// A record that changes between the cleanup read and the cleanup delete is no
+// longer the record that the cleanup checked, so it must stay.
+func TestClaimOrganizationSSOCleanupLeavesARecordChangedAfterTheRead(t *testing.T) {
+	t.Parallel()
+
+	var armed atomic.Bool
+
+	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+
+			if !armed.Load() {
+				return nil
+			}
+
+			stored := &unikornv1.OrganizationSSO{}
+			if err := c.Get(ctx, key, stored); err != nil {
+				return err
+			}
+
+			foreign := "con_A1b2C3d4E5f6G7h8"
+			stored.Spec.ConnectionID = &foreign
+
+			return c.Update(ctx, stored)
+		},
+	}).Build()
+	key := client.ObjectKey{Namespace: "org-ns", Name: "sso"}
+
+	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso")
+	require.NoError(t, err)
+
+	require.NoError(t, cli.Create(t.Context(), ssoRecord("sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")))
+
+	armed.Store(true)
+
+	require.NoError(t, cleanup())
+
+	stored := &unikornv1.OrganizationSSO{}
+	require.NoError(t, cli.Get(t.Context(), key, stored), "a record changed after the read must stay")
+	require.Equal(t, "con_A1b2C3d4E5f6G7h8", *stored.Spec.ConnectionID)
 }
