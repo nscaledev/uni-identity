@@ -94,12 +94,13 @@ Notes:
   `TEST_ORG_ID`, and skip when no kubeconfig is configured (an HTTP-API-only run); a present but
   broken `KUBECONFIG` fails fast.
 - The organization SSO specs (`suites/organization_sso_test.go`) read the SSO record of
-  `TEST_ORG_ID` through `KUBECONFIG` before any SSO call. When a record exists, the suite did not
-  make it: the spec fails at once and leaves the record unchanged. At the end of a spec, the suite
-  removes the record only when its connection ID starts with `con_sso-`, the prefix of every
-  connection ID that the suite sends. Remove a record left by an earlier run before you run the
-  suite again. Without a kubeconfig this check does not run: the service account spec then still
-  calls every SSO route for `TEST_ORG_ID` and relies on the server to refuse each call.
+  `TEST_ORG_ID` through `KUBECONFIG` before any SSO call. When a record exists, the spec fails at
+  once and leaves the record unchanged, also when an interrupted earlier run of the suite made it.
+  At the end of a spec, the kubeconfig cleanup removes the record only when its connection ID
+  starts with `con_sso-`, the prefix of every connection ID that the suite sends. Remove a record
+  left by an earlier run before you run the suite again. Without a kubeconfig this check does not
+  run: the service account spec then still calls every SSO route for `TEST_ORG_ID` and relies on
+  the server to refuse each call.
 - The SSO spec of a user in a scoped group skips without a kubeconfig, and skips when
   `USER_AUTH_TOKEN` or `TEST_USER_ID` is not set.
 - The SSO spec of a system account that impersonates a user skips without a kubeconfig, when
