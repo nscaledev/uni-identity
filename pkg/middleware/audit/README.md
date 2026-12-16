@@ -29,6 +29,31 @@ Its main responsibilities are:
 second to attribute an event to a channel: the same person acting through the UI, the CLI or a
 direct API call produces the same actor and three different clients.
 
+`actor.subject` is the authenticated caller on every record: the token subject of a user or a
+service account, or the certificate common name of a system account. An impersonated call, a
+system account calling with `X-Impersonate: true`, also carries `actor.principal`: the `subject`
+and `type` of the principal it acts for, as the system account asserted them in `X-Principal`.
+Every other record omits `actor.principal`, including a system-account call that sends
+`X-Principal` for attribution only, and a user or service account that sends `X-Impersonate`,
+which RBAC ignores from any caller but a system account. So an impersonated SSO write by
+org-service for a user reads
+`{"subject":"<org-service CN>","principal":{"subject":"<user>","type":"user"}}`.
+
+For an impersonated call, the two fields match the annotations of a resource the call creates:
+`actor.subject` is the `unikorn-cloud.org/creator` value, and `actor.principal.subject` is the
+`unikorn-cloud.org/creator-principal` value. Section 4.6 of the [platform specification][spec]
+makes the principal the authoritative actor under impersonation. The record carries it in
+`actor.principal` and keeps `actor.subject` as the authenticated caller, so that field has one
+meaning on every record. A consumer that asks whom an impersonated change was made for reads
+`actor.principal.subject`.
+
+Section 4.6 also asks that a principal sent for attribution only, without `X-Impersonate`, is
+recorded for audit attribution. The record does not carry that principal yet: it names only the
+calling system account, while the `unikorn-cloud.org/creator-principal` annotation of a resource
+the call creates names the principal.
+
+[spec]: https://github.com/nscaledev/uni-specifications/blob/main/SPECIFICATION.md
+
 `client` is a structure rather than a bare string so that a derived client type can be added beside
 the raw agent later without changing the field's shape on the wire. It is omitted entirely, from
 both the log line and the JSON body, when the request carried no `User-Agent`, so an absent client
@@ -202,7 +227,9 @@ handler declared.
 
 The validator authenticates before it validates parameters and body, and stores the caller in a
 holder this middleware puts in the context, so audit learns who made a request even when it runs
-outside the validator and the validator rejects it. Run inside the validator, audit never sees
+outside the validator and the validator rejects it. For an impersonated call, the validator also
+stores the principal in the holder, before the ACL lookup, so a record of a call that the lookup
+refuses still names it. Run inside the validator, audit never sees
 those rejections. The holder is optional: audit falls back to the caller in the request context, so
 a service changes nothing until it moves audit outermost. An unauthenticated request has nobody to
 hold to account and is not recorded.

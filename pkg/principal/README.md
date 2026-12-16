@@ -49,6 +49,10 @@ or quota purposes, but may have no direct visibility of that resource.
 - `X-Principal` carries propagated principal identity across HTTP calls.
 - `X-Impersonate` is not just attribution metadata; it changes how downstream RBAC should resolve
   effective authority.
+- The audit record of an impersonated call names this principal in `actor.principal`, beside the
+  calling system account in `actor.subject`. A principal sent without `X-Impersonate` does not
+  appear in the audit record yet, although section 4.6 of the platform specification asks that it
+  is recorded for attribution. See [`pkg/middleware/audit`](../middleware/audit/README.md).
 - Acting on behalf of a principal and acting as a principal are different modes and must remain
   distinct.
 - Persisted resource labels and annotations are part of the delegated identity contract, not just
