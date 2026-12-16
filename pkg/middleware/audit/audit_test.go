@@ -947,6 +947,17 @@ func TestImpersonatedRecordOmitsAnUntypedPrincipalType(t *testing.T) {
 	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com"}}`, encoded)
 }
 
+// The principal type is recorded as asserted, with no filter.  RBAC refuses an
+// impersonated principal of type system, and the record of that refusal still
+// says what was asserted.
+func TestImpersonatedRecordKeepsAnAssertedSystemType(t *testing.T) {
+	t.Parallel()
+
+	_, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.System, true))
+
+	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com","type":"system"}}`, encoded)
+}
+
 // A principal that only attributes the call, with no impersonation, leaves the
 // record as it was: no principal field, not even an empty one.
 func TestAttributedRecordDoesNotChange(t *testing.T) {
