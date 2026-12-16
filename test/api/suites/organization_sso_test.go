@@ -53,7 +53,7 @@ const ssoScope = "identity:organizations/sso"
 func expectSSORoutesForbidden(g Gomega, caller *api.APIClient, description types.GomegaMatcher) {
 	GinkgoHelper()
 
-	payload := api.NewOrganizationSSOPayload().Build()
+	payload := api.NewOrganizationSSOPayload()
 
 	get, err := caller.GetOrganizationSSOWithResponse(ctx, config.OrgID)
 	g.Expect(err).NotTo(HaveOccurred())

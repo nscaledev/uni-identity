@@ -137,29 +137,17 @@ func (b *GroupPayloadBuilder) Build() identityopenapi.GroupWrite {
 	return b.group
 }
 
-// OrganizationSSOPayloadBuilder builds SSO configuration payloads for testing.
-type OrganizationSSOPayloadBuilder struct {
-	sso identityopenapi.OrganizationSSOWrite
-}
-
-// NewOrganizationSSOPayload creates a valid SSO configuration payload in the
-// trial state.
-func NewOrganizationSSOPayload() *OrganizationSSOPayloadBuilder {
+// NewOrganizationSSOPayload returns a valid SSO configuration payload in the
+// trial state, with a connection ID unique to this run.
+func NewOrganizationSSOPayload() identityopenapi.OrganizationSSOWrite {
 	connectionID := "con_" + uniqueName("sso")
 
-	return &OrganizationSSOPayloadBuilder{
-		sso: identityopenapi.OrganizationSSOWrite{
-			Spec: identityopenapi.OrganizationSSOSpec{
-				State:        identityopenapi.OrganizationSSOStateTrial,
-				ConnectionId: &connectionID,
-			},
+	return identityopenapi.OrganizationSSOWrite{
+		Spec: identityopenapi.OrganizationSSOSpec{
+			State:        identityopenapi.OrganizationSSOStateTrial,
+			ConnectionId: &connectionID,
 		},
 	}
-}
-
-// Build returns the typed SSO configuration payload.
-func (b *OrganizationSSOPayloadBuilder) Build() identityopenapi.OrganizationSSOWrite {
-	return b.sso
 }
 
 // findOrphanedGroupID attempts to find a group by name when the ID wasn't captured during creation.
