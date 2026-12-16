@@ -192,9 +192,17 @@ func addPrincipalHeaderLegacy(t *testing.T, r *http.Request) {
 func addPrincipalHeader(t *testing.T, r *http.Request) {
 	t.Helper()
 
+	addPrincipalHeaderForActor(t, r, userActor)
+}
+
+// addPrincipalHeaderForActor encodes a user principal with the given actor and
+// adds it to the request.
+func addPrincipalHeaderForActor(t *testing.T, r *http.Request, actor string) {
+	t.Helper()
+
 	p := &principal.Principal{
 		Type:  identityapi.User,
-		Actor: userActor,
+		Actor: actor,
 	}
 
 	dataJSON, err := json.Marshal(p)

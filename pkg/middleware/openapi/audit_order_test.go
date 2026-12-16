@@ -179,9 +179,14 @@ func (accountAuthorizer) GetACL(context.Context, string) (*identityapi.Acl, erro
 	return nil, errACL
 }
 
+// principalActor is the person a system account acts for.  It differs from the
+// caller, so a record that confuses the two cannot pass.
+const principalActor = "alice@acme.com"
+
 // A system account acting for a person is recorded with that person, even when
 // the ACL lookup refuses the request.  Any other caller, or a principal that
-// only attributes the call, leaves the record without one.
+// only attributes the call, leaves the record without one.  The caller stays
+// the record's subject throughout.
 func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
 	t.Parallel()
 
@@ -191,7 +196,7 @@ func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
 		impersonate bool
 		expected    *audit.Principal
 	}{
-		{"system account impersonating", identityapi.System, true, &audit.Principal{Subject: userActor, Type: "user"}},
+		{"system account impersonating", identityapi.System, true, &audit.Principal{Subject: principalActor, Type: "user"}},
 		{"system account attributing", identityapi.System, false, nil},
 		{"service account impersonating", identityapi.Service, true, nil},
 	} {
@@ -204,7 +209,7 @@ func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 			addAuthorizationHeader(t, r)
 			addCertificateHeader(t, r, true)
-			addPrincipalHeader(t, r)
+			addPrincipalHeaderForActor(t, r, principalActor)
 
 			if test.impersonate {
 				r.Header.Set(principal.ImpersonateHeader, "true")
@@ -219,6 +224,68 @@ func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
 			require.Len(t, records, 1)
 			require.Equal(t, userActor, records[0].Actor.Subject)
 			require.Equal(t, test.expected, records[0].Actor.Principal)
+		})
+	}
+}
+
+// The validator itself holds a principal only for a system account.  The audit
+// record applies the same account-type test again, so the holder is read
+// directly to show the validator's own.
+func TestValidatorHoldsAPrincipalOnlyForASystemAccount(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name        string
+		accountType identityapi.AuthClaimsAcctype
+		expected    *principal.Principal
+	}{
+		{"system account", identityapi.System, &principal.Principal{Type: identityapi.User, Actor: principalActor}},
+		{"service account", identityapi.Service, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			schema, err := helpers.NewSchema(identityapi.GetSwagger)
+			require.NoError(t, err)
+
+			options := &openapi.Options{}
+
+			flags := pflag.NewFlagSet("holder", pflag.ContinueOnError)
+			options.AddFlags(flags)
+
+			require.NoError(t, flags.Parse(nil))
+
+			var holder *authorization.Holder
+
+			r := chi.NewRouter()
+			r.Use(routeresolver.New(schema).Middleware)
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					ctx, h := authorization.NewHolderContext(r.Context())
+					holder = h
+
+					next.ServeHTTP(w, r.WithContext(ctx))
+				})
+			})
+			r.Use(openapi.NewValidator(options, accountAuthorizer{accountType: test.accountType}).Middleware)
+			r.Post("/api/v1/organizations/{organizationID}/groups", func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("the handler must not run for a rejected request")
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+
+			req := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(principal.ImpersonateHeader, "true")
+			addAuthorizationHeader(t, req)
+			addCertificateHeader(t, req, true)
+			addPrincipalHeaderForActor(t, req, principalActor)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+			require.NotNil(t, holder)
+			require.Equal(t, test.expected, holder.Impersonated())
 		})
 	}
 }

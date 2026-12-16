@@ -874,7 +874,7 @@ func TestPanicIsRecordedAndPropagated(t *testing.T) {
 // "org-service" of the given account type, with principal alice@example.com in
 // the request context, the way the validator leaves them when audit runs inside
 // it.  SystemAccount stays unset, as the remote authorizer leaves it.
-func exerciseImpersonation(t *testing.T, accountType openapi.AuthClaimsAcctype, impersonate bool) *recorder {
+func exerciseImpersonation(t *testing.T, accountType openapi.AuthClaimsAcctype, principalType openapi.AuthClaimsAcctype, impersonate bool) *recorder {
 	t.Helper()
 
 	rec := &recorder{}
@@ -889,7 +889,7 @@ func exerciseImpersonation(t *testing.T, accountType openapi.AuthClaimsAcctype, 
 		},
 	})
 	ctx = principal.NewContext(ctx, &principal.Principal{
-		Type:  openapi.User,
+		Type:  principalType,
 		Actor: "alice@example.com",
 	})
 
@@ -928,7 +928,7 @@ func actorOf(t *testing.T, rec *recorder) (*audit.Actor, string) {
 func TestImpersonatedRecordNamesThePrincipal(t *testing.T) {
 	t.Parallel()
 
-	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, true))
+	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, true))
 
 	require.Equal(t, &audit.Actor{
 		Subject:   "org-service",
@@ -937,12 +937,23 @@ func TestImpersonatedRecordNamesThePrincipal(t *testing.T) {
 	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com","type":"user"}}`, encoded)
 }
 
+// A principal asserted without a type is recorded without a type key, not an
+// empty one.
+func TestImpersonatedRecordOmitsAnUntypedPrincipalType(t *testing.T) {
+	t.Parallel()
+
+	_, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, "", true))
+
+	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com"}}`, encoded)
+	require.NotContains(t, encoded, `"type"`)
+}
+
 // A principal that only attributes the call, with no impersonation, leaves the
 // record as it was: no principal field, not even an empty one.
 func TestAttributedRecordDoesNotChange(t *testing.T) {
 	t.Parallel()
 
-	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, false))
+	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, false))
 
 	require.Equal(t, &audit.Actor{Subject: "org-service"}, actor)
 	require.JSONEq(t, `{"subject":"org-service"}`, encoded)
@@ -954,7 +965,7 @@ func TestAttributedRecordDoesNotChange(t *testing.T) {
 func TestImpersonationByTokenCallerIsNotRecorded(t *testing.T) {
 	t.Parallel()
 
-	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.Service, true))
+	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.Service, openapi.User, true))
 
 	require.Equal(t, &audit.Actor{Subject: "org-service"}, actor)
 	require.JSONEq(t, `{"subject":"org-service"}`, encoded)

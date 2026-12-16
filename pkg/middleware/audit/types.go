@@ -26,6 +26,7 @@ type Component struct {
 	Version string `json:"version"`
 }
 
+// Actor is who made the call.
 type Actor struct {
 	// Subject is the authenticated caller: the token subject of a user or a
 	// service account, or the certificate common name of a system account.
