@@ -55,10 +55,10 @@ CONTROLLER_BINARIES := $(foreach arch,$(CONTROLLER_ARCH),$(foreach ctrl,$(CONTRO
 
 # List of sources to trigger a build.
 # TODO: Bazel may be quicker, but it's a massive hog, and a pain in the arse.
-SOURCES := $(shell find . -type f -name *.go) $(shell find . -type f -name *.tmpl)
+SOURCES := $(shell find . -type f -name '*.go') $(shell find . -type f -name '*.tmpl')
 
 # Source files defining custom resource APIs
-APISRC = $(shell find pkg/apis -name [^z]*.go -type f)
+APISRC = $(shell find pkg/apis -name '[^z]*.go' -type f)
 
 # Run the Go commands of every recipe with the Go version that the go
 # directive of go.mod names, which is the version CI installs. Generated files
