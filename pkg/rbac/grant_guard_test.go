@@ -428,3 +428,27 @@ func TestAdministratorCannotWriteOAuth2Providers(t *testing.T) {
 
 	require.Equal(t, []string{"read"}, role.Scopes.Organization["identity:oauth2providers"])
 }
+
+// TestNoSeededRoleHoldsTheSSOScope pins that no role the chart seeds lists the
+// SSO scope in any scope block, whatever the operations.  The SSO API admits
+// only system accounts, and the organization service holds the scope through a
+// role of its own chart.  A seeded role that lists the scope widens SSO access
+// past that design to the system accounts or users bound to the role.
+func TestNoSeededRoleHoldsTheSSOScope(t *testing.T) {
+	t.Parallel()
+
+	const ssoEndpoint = "identity:organizations/sso"
+
+	for name, role := range loadChartRoles(t) {
+		blocks := map[string]endpointOperations{
+			"global":       role.Scopes.Global,
+			"organization": role.Scopes.Organization,
+			"project":      role.Scopes.Project,
+		}
+
+		for block, endpoints := range blocks {
+			_, holds := endpoints[ssoEndpoint]
+			require.Falsef(t, holds, "seeded role %q lists %s in its %s scope block", name, ssoEndpoint, block)
+		}
+	}
+}
