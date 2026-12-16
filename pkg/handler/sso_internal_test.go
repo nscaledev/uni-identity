@@ -1114,6 +1114,7 @@ func TestSSODefaultGroupRefusalIsOneAnswer(t *testing.T) {
 			w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
 			out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
 			require.Equal(t, sso.InvalidDefaultGroupDescription, out.ErrorDescription)
+			require.Contains(t, out.ErrorDescription, "each of its roles may only read")
 
 			for _, detail := range []string{"administrator", "region-writer", "identity:users", "region:networks:v2", ssoMissingRole, group} {
 				require.NotContains(t, out.ErrorDescription, detail)
@@ -1128,15 +1129,17 @@ func TestSSODefaultGroupRefusalCause(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name  string
-		group string
-		cause error
+		name     string
+		group    string
+		cause    error
+		detail   string
+		notFound bool
 	}{
-		{"a group that does not exist", ssoMissingGroup, sso.ErrGroupNotFound},
-		{"a group of another organization", ssoForeignGroup, sso.ErrGroupNotFound},
-		{"a group with a role that does not resolve", ssoDanglingGroup, sso.ErrRoleUnresolved},
-		{"a group with an identity write role", ssoAdministratorGroup, sso.ErrRoleNotReadOnly},
-		{"a group with a region write role", ssoRegionWriterGroup, sso.ErrRoleNotReadOnly},
+		{"a group that does not exist", ssoMissingGroup, sso.ErrGroupNotFound, ssoMissingGroup, true},
+		{"a group of another organization", ssoForeignGroup, sso.ErrGroupNotFound, ssoForeignGroup, true},
+		{"a group with a role that does not resolve", ssoDanglingGroup, sso.ErrRoleUnresolved, ssoMissingRole, true},
+		{"a group with an identity write role", ssoAdministratorGroup, sso.ErrRoleNotReadOnly, "\"administrator\"", false},
+		{"a group with a region write role", ssoRegionWriterGroup, sso.ErrRoleNotReadOnly, "\"region-writer\"", false},
 	}
 
 	for _, test := range tests {
@@ -1152,6 +1155,11 @@ func TestSSODefaultGroupRefusalCause(t *testing.T) {
 			_, err := h.ssoClient().Create(ctx, ssoOrganizationID(t, ssoOrganization), body)
 			require.EqualError(t, err, sso.InvalidDefaultGroupDescription)
 			require.ErrorIs(t, err, test.cause)
+
+			cause := errors.Unwrap(err)
+			require.Error(t, cause)
+			require.ErrorContains(t, cause, test.detail)
+			require.Equal(t, test.notFound, kerrors.IsNotFound(err))
 			ssoRequireNoRecord(t, store)
 		})
 	}
