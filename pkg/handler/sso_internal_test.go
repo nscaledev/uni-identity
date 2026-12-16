@@ -1135,9 +1135,9 @@ func TestSSODefaultGroupRefusalCause(t *testing.T) {
 		detail   string
 		notFound bool
 	}{
-		{"a group that does not exist", ssoMissingGroup, sso.ErrGroupNotFound, ssoMissingGroup, true},
-		{"a group of another organization", ssoForeignGroup, sso.ErrGroupNotFound, ssoForeignGroup, true},
-		{"a group with a role that does not resolve", ssoDanglingGroup, sso.ErrRoleUnresolved, ssoMissingRole, true},
+		{"a group that does not exist", ssoMissingGroup, sso.ErrGroupNotFound, "group " + ssoMissingGroup, true},
+		{"a group of another organization", ssoForeignGroup, sso.ErrGroupNotFound, "group " + ssoForeignGroup, true},
+		{"a group with a role that does not resolve", ssoDanglingGroup, sso.ErrRoleUnresolved, "role " + ssoMissingRole, true},
 		{"a group with an identity write role", ssoAdministratorGroup, sso.ErrRoleNotReadOnly, "\"administrator\"", false},
 		{"a group with a region write role", ssoRegionWriterGroup, sso.ErrRoleNotReadOnly, "\"region-writer\"", false},
 	}
