@@ -233,6 +233,7 @@ If you do not have a cluster yet:
 | `KIND_NAMESPACE` | `unikorn-identity-$(KIND_SUFFIX)` | Kubernetes namespace for the deploy. |
 | `KIND_RELEASE` | `identity-$(KIND_SUFFIX)` | Helm release name. |
 | `INTEGRATION_EXTRA_VALUES` | empty | Optional second Helm values file. `integration-install` applies it after `hack/ci/test-values.yaml`. |
+| `GOTOOLCHAIN` | `go` plus the `go` directive of `go.mod`, for example `go1.26.0` | Go toolchain that `make` uses to build, test and generate code, the same version CI installs. Generated files such as `pkg/openapi/schema.go` differ between Go releases, so keep the default when you regenerate code. Set `GOTOOLCHAIN=local` to use the installed Go. A value set only with `go env -w` does not override it. |
 
 Example:
 
