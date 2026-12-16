@@ -36,6 +36,7 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
 	"github.com/unikorn-cloud/identity/pkg/middleware/openapi"
 	identityapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
 type auditSink struct {
@@ -162,4 +163,62 @@ func TestUnauthenticatedRequestIsNotAudited(t *testing.T) {
 
 	require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
 	require.Empty(t, sink.all())
+}
+
+// accountAuthorizer authenticates every caller as the given account type, then
+// refuses the ACL lookup.
+type accountAuthorizer struct {
+	accountType identityapi.AuthClaimsAcctype
+}
+
+func (a accountAuthorizer) Authorize(*openapi3filter.AuthenticationInput) (*authorization.Info, error) {
+	return authInfoFixture(a.accountType), nil
+}
+
+func (accountAuthorizer) GetACL(context.Context, string) (*identityapi.Acl, error) {
+	return nil, errACL
+}
+
+// A system account acting for a person is recorded with that person, even when
+// the ACL lookup refuses the request.  Any other caller, or a principal that
+// only attributes the call, leaves the record without one.
+func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name        string
+		accountType identityapi.AuthClaimsAcctype
+		impersonate bool
+		expected    *audit.Principal
+	}{
+		{"system account impersonating", identityapi.System, true, &audit.Principal{Subject: userActor, Type: "user"}},
+		{"system account attributing", identityapi.System, false, nil},
+		{"service account impersonating", identityapi.Service, true, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler, sink := outermostAudit(t, accountAuthorizer{accountType: test.accountType})
+
+			r := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
+			r.Header.Set("Content-Type", "application/json")
+			addAuthorizationHeader(t, r)
+			addCertificateHeader(t, r, true)
+			addPrincipalHeader(t, r)
+
+			if test.impersonate {
+				r.Header.Set(principal.ImpersonateHeader, "true")
+			}
+
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+
+			require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+
+			records := sink.all()
+			require.Len(t, records, 1)
+			require.Equal(t, userActor, records[0].Actor.Subject)
+			require.Equal(t, test.expected, records[0].Actor.Principal)
+		})
+	}
 }

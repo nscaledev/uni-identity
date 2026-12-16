@@ -458,6 +458,14 @@ func (v *Validator) validateRequest(r *http.Request, route *routers.Route, param
 			return err
 		}
 
+		// An impersonated call acts for its principal.  Hold that beside the
+		// caller, so an outer audit middleware names it also when the ACL
+		// lookup below refuses the request.  RBAC honours X-Impersonate from
+		// a system account only, so no other caller holds a principal.
+		if p := principal.ImpersonatedFromContext(ctx); p != nil && info.CanImpersonate() {
+			authorization.HoldImpersonated(ctx, p)
+		}
+
 		acl, err := v.getACL(ctx, info, params["organizationID"])
 		if err != nil {
 			authInfo.err = err

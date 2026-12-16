@@ -27,7 +27,25 @@ type Component struct {
 }
 
 type Actor struct {
+	// Subject is the authenticated caller: the token subject of a user or a
+	// service account, or the certificate common name of a system account.
+	// It matches the creator annotation of a resource the call creates.
 	Subject string `json:"subject"`
+	// Principal is who an impersonated call acts for.  It is set only when a
+	// system account calls with X-Impersonate: true, and is absent otherwise,
+	// so the record of any other call does not change.
+	Principal *Principal `json:"principal,omitempty"`
+}
+
+// Principal is the person or service an impersonated call acts for, as the
+// calling system account asserted it in X-Principal.  Its subject matches the
+// creator-principal annotation of a resource the call creates.
+type Principal struct {
+	// Subject is the principal actor: an email address for a user, a service
+	// identifier or a service account name otherwise.
+	Subject string `json:"subject"`
+	// Type is the principal type as asserted, absent when none was.
+	Type string `json:"type,omitempty"`
 }
 
 type Resource struct {

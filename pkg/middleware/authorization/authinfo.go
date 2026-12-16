@@ -24,6 +24,7 @@ import (
 
 	"github.com/unikorn-cloud/core/pkg/errors"
 	"github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
 // Info contains all the information we can derive from an
@@ -59,6 +60,17 @@ type Info struct {
 	Groups []string
 }
 
+// CanImpersonate reports whether the caller's account type is system, the only
+// account type whose X-Impersonate RBAC honours.  It reads the account type
+// and not SystemAccount, which the remote authorizer does not set.
+func (i *Info) CanImpersonate() bool {
+	if i.Userinfo == nil || i.Userinfo.HttpsunikornCloudOrgauthz == nil {
+		return false
+	}
+
+	return i.Userinfo.HttpsunikornCloudOrgauthz.Acctype == openapi.System
+}
+
 type keyType int
 
 //nolint:gochecknoglobals
@@ -81,15 +93,23 @@ func FromContext(ctx context.Context) (*Info, error) {
 // Holder carries the caller out of authentication to a middleware that runs
 // outside it, such as audit.  Authentication adds the caller to a context
 // that only reaches inward, so an outer middleware cannot read it there; it
-// installs a holder first and reads that afterwards.  Atomic, as an inner
+// installs a holder first and reads that afterwards.  For an impersonated
+// call it also carries the principal the call acts for.  Atomic, as an inner
 // handler may hold from another goroutine.
 type Holder struct {
-	info atomic.Pointer[Info]
+	info         atomic.Pointer[Info]
+	impersonated atomic.Pointer[principal.Principal]
 }
 
 // Info returns the caller, or nil if none was authenticated.
 func (h *Holder) Info() *Info {
 	return h.info.Load()
+}
+
+// Impersonated returns the principal an impersonated call acts for, or nil if
+// the call is not impersonated.
+func (h *Holder) Impersonated() *principal.Principal {
+	return h.impersonated.Load()
 }
 
 type holderKeyType int
@@ -109,5 +129,13 @@ func NewHolderContext(ctx context.Context) (context.Context, *Holder) {
 func Hold(ctx context.Context, info *Info) {
 	if holder, ok := ctx.Value(holderKey).(*Holder); ok {
 		holder.info.Store(info)
+	}
+}
+
+// HoldImpersonated records the principal an impersonated call acts for in the
+// context's holder, and does nothing when there is none.
+func HoldImpersonated(ctx context.Context, p *principal.Principal) {
+	if holder, ok := ctx.Value(holderKey).(*Holder); ok {
+		holder.impersonated.Store(p)
 	}
 }
