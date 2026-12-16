@@ -178,8 +178,8 @@ The `test/api/` suite currently covers:
 - Role discovery
 - Service account discovery
 - User discovery
-- Organization SSO record: every route refuses a direct call, and, in kind, a system account
-  that impersonates a user creates, reads, updates and deletes the record
+- Organization SSO record: every route refuses a direct call. In kind, a system account that
+  impersonates a user creates, reads, updates and deletes the record
 - Multi-principal RBAC matrix coverage when admin and user tokens are available
 
 The RBAC matrix runs only when both `ADMIN_AUTH_TOKEN` and `USER_AUTH_TOKEN` are present. This is

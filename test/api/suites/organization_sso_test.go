@@ -363,6 +363,7 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 
 				Expect(gone.StatusCode()).To(Equal(http.StatusNotFound), string(gone.Body))
 				Expect(gone.JSON404).NotTo(BeNil())
+				Expect(gone.JSON404.Error).To(Equal(coreopenapi.NotFound))
 			})
 		})
 	})

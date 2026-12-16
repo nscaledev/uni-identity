@@ -328,9 +328,9 @@ load_server() { yq -r "select(.kind == \"Deployment\" and .metadata.name == \"te
 [[ "$(load_server '.spec.template.spec.containers[0].resources.requests.cpu')" == "250m" ]] || die "expected a 250m CPU request on the load test server"
 [[ "$(load_server '.spec.template.spec.containers[0].resources.limits.cpu')" == "1" ]] || die "expected a 1 CPU limit on the load test server"
 
-# The SSO integration spec authenticates as the ci-sso-service system account,
-# and the impersonated ACL keeps only the global scopes of its role, so the
-# role must be protected and hold exactly the global SSO scope.
+# The SSO integration spec authenticates as the ci-sso-service system account.
+# The impersonated ACL keeps only the global scopes of the role of that account.
+# So the role must be protected and hold exactly the global SSO scope.
 out=$(helm template test "$CHART" -f hack/ci/test-values.yaml)
 sso_role_id=$(role_id_of ci-sso-service <<<"$out")
 [[ -n "$sso_role_id" ]] || die "could not resolve role ID for 'ci-sso-service'"
