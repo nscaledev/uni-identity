@@ -2,11 +2,12 @@
 
 `platform-reader` is a **protected**, global-only, read-only role in the identity role catalogue.
 It exists so staff support tooling can gain cross-organization read visibility without the
-blast radius of `platform-administrator` (broad global CRUD. It does not hold
-`identity:organizations/sso`). It is the first real wildcard
-consumer of the generic global-role-binding mechanism landed by ID-398 (PR #533): every
-wildcard-specific runtime behaviour — the render-time guard, the runtime read clamp, the
-issuer-wide blast radius — goes live in production for the first time with this role.
+blast radius of `platform-administrator` (broad global CRUD, without
+`identity:organizations/sso`). It is the first real wildcard consumer of the
+generic global-role-binding mechanism landed by ID-398 (PR #533). Every
+wildcard-specific runtime behaviour goes live in production for the first
+time with this role. These are the render-time guard, the runtime read clamp,
+and the issuer-wide blast radius.
 
 The role's definition is the **read-projection of `platform-administrator`'s global scope block**,
 minus an explicit, machine-checked exclusion list and a fail-closed omission list for scopes
