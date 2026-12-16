@@ -220,8 +220,8 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 		organizationID, err := ids.ParseOrganizationID(config.OrgID)
 		Expect(err).NotTo(HaveOccurred())
 
-		// A record that exists now belongs to another party: stop before any
-		// SSO call, so the spec neither changes nor deletes it.  Otherwise
+		// A record that exists now may belong to another party: stop before
+		// any SSO call, so the spec neither changes nor deletes it.  Otherwise
 		// remove, at the end, only a record that the suite made, so it cannot
 		// leak into later specs.
 		cleanup, err := api.ClaimOrganizationSSO(ctx, kube, orgNamespace, sso.Name(organizationID))

@@ -54,7 +54,7 @@ func ssoRecord(name, connectionID string) *unikornv1.OrganizationSSO {
 	}
 }
 
-// The SSO suite must not touch a record that it did not create, so the claim
+// The SSO suite must not touch a record that was there before the spec, so the claim
 // refuses a present record, names it and gives no cleanup.  A record of the
 // same name in another namespace belongs to another organization and must not
 // block the run.
