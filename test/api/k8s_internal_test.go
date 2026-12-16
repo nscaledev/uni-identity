@@ -163,6 +163,8 @@ func TestClaimOrganizationSSOCleanupLeavesARecordChangedAfterTheRead(t *testing.
 
 	require.NoError(t, cleanup())
 
+	armed.Store(false)
+
 	stored := &unikornv1.OrganizationSSO{}
 	require.NoError(t, cli.Get(t.Context(), key, stored), "a record changed after the read must stay")
 	require.Equal(t, "con_A1b2C3d4E5f6G7h8", *stored.Spec.ConnectionID)
