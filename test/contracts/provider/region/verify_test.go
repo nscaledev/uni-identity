@@ -204,7 +204,7 @@ var _ = Describe("Identity Provider Verification", func() {
 				)
 				fmt.Printf("Webhook mode: Including explicit branch selector for consumer branch '%s'\n", consumerBranch)
 			} else {
-				fmt.Printf("Normal mode: Using MainBranch and MatchingBranch selectors only\n")
+				fmt.Printf("Normal mode: Using MainBranch and MatchingBranch selectors\n")
 			}
 
 			request := func(selectors []provider.Selector, pending bool) provider.VerifyRequest {
@@ -227,18 +227,19 @@ var _ = Describe("Identity Provider Verification", func() {
 			err := verifier.VerifyProvider(testingT, request(selectors, true))
 			Expect(err).NotTo(HaveOccurred(), "Provider verification should succeed")
 
-			// Envir's released versions are verified without pending, so breaking one fails this build:
-			// under pending, a pact that has never verified green stays pending, and the build passes
-			// however its interactions fail. Envir's main stays pending above: its can-i-deploy runs after
-			// Envir's CI, from workflow_run, and gates no Envir merge, so a main pact this provider can't
-			// serve yet would otherwise fail every build here. The selector matches whatever Envir has
-			// recorded as released and still supported; until Envir records releases it matches nothing.
+			// Each consumer version that is deployed or released is verified without pending, so breaking
+			// one fails this build: under pending, a pact that has never verified green stays pending, and
+			// the build passes however its interactions fail. A consumer can deploy a version whose pact
+			// differs from its main branch's pact, so the selectors above do not cover it, and can-i-deploy
+			// needs a result for each consumer version in the target environment. Envir's main stays pending
+			// above: its can-i-deploy runs after Envir's CI, from workflow_run, and gates no Envir merge, so a
+			// main pact this provider can't serve yet would otherwise fail every build here.
 			strict := []provider.Selector{
-				&provider.ConsumerVersionSelector{Consumer: "nscale-environments", DeployedOrReleased: true},
+				&provider.ConsumerVersionSelector{DeployedOrReleased: true},
 			}
 
 			err = provider.NewVerifier().VerifyProvider(testingT, request(strict, false))
-			Expect(err).NotTo(HaveOccurred(), "Envir's supported releases must verify")
+			Expect(err).NotTo(HaveOccurred(), "Deployed and released consumer versions must verify")
 		})
 	})
 

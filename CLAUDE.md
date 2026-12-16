@@ -81,9 +81,9 @@ verification is in `test/contracts/provider/region/`.
   `ProviderContractVerification` job checks it on each pull request; locally,
   `make test-contracts-provider-local PACT_FILE=...` verifies a consumer's pact file on a throwaway
   `contract-testing` kind cluster.
-- A failure on a released Envir version (N, N-1 or N-2) means the change breaks an Envir release that is still
-  supported. Make the change backward compatible (expand, migrate, contract) instead of changing or skipping the
-  check.
+- A failure on a released Envir version (N, N-1 or N-2), or on a consumer version deployed to an environment, means
+  the change breaks what that consumer runs. Make the change backward compatible (expand, migrate, contract) instead
+  of changing or skipping the check.
 - A consumer's new provider state needs a handler in `test/contracts/provider/`, named exactly as in the pact.
 - Never edit a consumer's pact: the consumer generates it.
 - The `skip-contract-tests` label is for emergencies only (see the README's escape hatch): an outage such as the Pact
