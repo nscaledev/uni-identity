@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
 
@@ -44,6 +45,11 @@ var ErrOrganizationNotFound = errors.New("organization not found in any namespac
 // present-but-broken kubeconfig, which is a real fault the caller must surface
 // rather than skip over.
 var ErrNoKubeconfig = errors.New("no kubeconfig available")
+
+// ErrOrganizationSSOExists is returned when an organization already holds an
+// SSO record before a spec starts.  The suite did not create that record, so it
+// must not change or delete it.
+var ErrOrganizationSSOExists = errors.New("organization already holds an SSO record")
 
 // NewKubernetesClient builds a controller-runtime client from KUBECONFIG for
 // installing fixtures that have no HTTP API (e.g. Role CRs, or a Group CR
@@ -155,6 +161,42 @@ func InstallFixture(ctx context.Context, cli client.Client, object client.Object
 		}
 
 		return nil
+	}
+
+	return cleanup, nil
+}
+
+// ClaimOrganizationSSO returns ErrOrganizationSSOExists, naming the record, when
+// the SSO record namespace/name exists, and returns any other read error, so a
+// spec never takes an unreadable record as absent.  When the record is absent,
+// it returns a cleanup for DeferCleanup.  The cleanup deletes the record only
+// when its connection ID starts with TestConnectionIDPrefix: a record that
+// another party creates while the spec runs stays.
+func ClaimOrganizationSSO(ctx context.Context, cli client.Client, namespace, name string) (func() error, error) {
+	key := client.ObjectKey{Namespace: namespace, Name: name}
+
+	err := cli.Get(ctx, key, &unikornv1.OrganizationSSO{})
+	if err == nil {
+		return nil, fmt.Errorf("%w: %s/%s", ErrOrganizationSSOExists, namespace, name)
+	}
+
+	if !kerrors.IsNotFound(err) {
+		return nil, fmt.Errorf("getting sso record %s/%s: %w", namespace, name, err)
+	}
+
+	cleanup := func() error {
+		record := &unikornv1.OrganizationSSO{}
+
+		if err := cli.Get(ctx, key, record); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+
+		connectionID := record.Spec.ConnectionID
+		if connectionID == nil || !strings.HasPrefix(*connectionID, TestConnectionIDPrefix) {
+			return nil
+		}
+
+		return client.IgnoreNotFound(cli.Delete(ctx, record))
 	}
 
 	return cleanup, nil

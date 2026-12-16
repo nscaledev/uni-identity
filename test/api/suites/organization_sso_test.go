@@ -39,7 +39,6 @@ import (
 	identityopenapi "github.com/unikorn-cloud/identity/pkg/openapi"
 	"github.com/unikorn-cloud/identity/test/api"
 
-	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -118,52 +117,101 @@ func grantsEveryOperation(operations identityopenapi.AclOperations) bool {
 	return true
 }
 
-var _ = Describe("Organization SSO configuration", func() {
-	Context("When a user calls the SSO routes directly", func() {
-		var (
-			kube         kubeclient.Client
-			orgNamespace string
-		)
+// installScopedUserGroup installs a role that holds every SSO operation in the
+// organization, and a group that binds the role with the test user as its
+// member.  It registers the removal of each object right after its create.
+func installScopedUserGroup(kube kubeclient.Client, identityNamespace, orgNamespace string) {
+	GinkgoHelper()
 
-		BeforeEach(func() {
-			var err error
+	roleID := uuid.NewString()
 
-			kube, err = api.NewKubernetesClient()
-			if errors.Is(err, api.ErrNoKubeconfig) {
-				// The administrator spec needs no cluster, so it also runs
-				// where KUBECONFIG is empty (the nightly staging run).
-				// The scoped-user spec skips on a nil client.
-				kube = nil
+	role := &unikornv1.Role{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      roleID,
+			Namespace: identityNamespace,
+			Labels:    map[string]string{coreconstants.NameLabel: "sso-fixture-" + roleID[:8]},
+		},
+		Spec: unikornv1.RoleSpec{
+			Scopes: unikornv1.RoleScopes{
+				Organization: []unikornv1.RoleScope{{
+					Name:       ssoScope,
+					Operations: []unikornv1.Operation{unikornv1.Create, unikornv1.Read, unikornv1.Update, unikornv1.Delete},
+				}},
+			},
+		},
+	}
 
-				return
-			}
-			Expect(err).NotTo(HaveOccurred())
+	cleanupRole, err := api.InstallFixture(ctx, kube, role)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(cleanupRole)
 
-			_, orgNamespace, err = api.OrganizationNamespaces(ctx, kube, config.OrgID)
-			Expect(err).NotTo(HaveOccurred())
+	groupID := uuid.NewString()
 
-			organizationID, err := ids.ParseOrganizationID(config.OrgID)
-			Expect(err).NotTo(HaveOccurred())
+	group := &unikornv1.Group{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      groupID,
+			Namespace: orgNamespace,
+			Labels: map[string]string{
+				coreconstants.NameLabel:         "sso-group-" + groupID[:8],
+				coreconstants.OrganizationLabel: config.OrgID,
+			},
+		},
+		Spec: unikornv1.GroupSpec{RoleIDs: []string{roleID}},
+	}
 
-			// A refusal creates nothing.  Should a regression create a record,
-			// remove it so it cannot leak into later specs.
-			DeferCleanup(func() error {
-				record := &unikornv1.OrganizationSSO{ObjectMeta: metav1.ObjectMeta{Namespace: orgNamespace, Name: sso.Name(organizationID)}}
-				if err := kube.Delete(ctx, record); err != nil && !kerrors.IsNotFound(err) {
-					return err
-				}
+	cleanupGroup, err := api.InstallFixture(ctx, kube, group)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(cleanupGroup)
 
-				return nil
-			})
-		})
+	seedGroupMember(kube, orgNamespace, groupID, config.UserID)
+}
 
-		Describe("Given the organization administrator, who holds no SSO scope", func() {
+var _ = Describe("Organization SSO configuration", Serial, func() {
+	var (
+		kube              kubeclient.Client
+		identityNamespace string
+		orgNamespace      string
+	)
+
+	BeforeEach(func() {
+		var err error
+
+		kube, err = api.NewKubernetesClient()
+		if errors.Is(err, api.ErrNoKubeconfig) {
+			// The service account spec needs no cluster, so it also runs
+			// where KUBECONFIG is empty (the nightly staging run).  The
+			// other specs skip on a nil client.
+			kube = nil
+
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+
+		identityNamespace, orgNamespace, err = api.OrganizationNamespaces(ctx, kube, config.OrgID)
+		Expect(err).NotTo(HaveOccurred())
+
+		organizationID, err := ids.ParseOrganizationID(config.OrgID)
+		Expect(err).NotTo(HaveOccurred())
+
+		// A record that exists now belongs to another party: stop before any
+		// SSO call, so the spec neither changes nor deletes it.  Otherwise
+		// remove, at the end, only a record that the suite made, so it cannot
+		// leak into later specs.
+		cleanup, err := api.ClaimOrganizationSSO(ctx, kube, orgNamespace, sso.Name(organizationID))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(cleanup)
+	})
+
+	Context("When a service account of the organization administrator group calls the SSO routes", func() {
+		Describe("Given that the group holds no SSO scope", func() {
 			It("should refuse every SSO route with 403 from the scope check", func() {
 				expectSSORoutesForbidden(Default, adminClient, ContainSubstring("on endpoint '"+ssoScope+"'"))
 			})
 		})
+	})
 
-		Describe("Given a user whose group binds a role that holds the SSO scope", func() {
+	Context("When a user calls the SSO routes directly", func() {
+		Describe("Given that the user's group binds a role that holds the SSO scope", func() {
 			BeforeEach(func() {
 				if kube == nil {
 					Skip("no kubeconfig: this spec installs a role and a group")
@@ -173,50 +221,7 @@ var _ = Describe("Organization SSO configuration", func() {
 					Skip("USER_AUTH_TOKEN and TEST_USER_ID are required for a user in a scoped group")
 				}
 
-				identityNamespace, _, err := api.OrganizationNamespaces(ctx, kube, config.OrgID)
-				Expect(err).NotTo(HaveOccurred())
-
-				roleID := uuid.NewString()
-
-				role := &unikornv1.Role{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      roleID,
-						Namespace: identityNamespace,
-						Labels:    map[string]string{coreconstants.NameLabel: "sso-fixture-" + roleID[:8]},
-					},
-					Spec: unikornv1.RoleSpec{
-						Scopes: unikornv1.RoleScopes{
-							Organization: []unikornv1.RoleScope{{
-								Name:       ssoScope,
-								Operations: []unikornv1.Operation{unikornv1.Create, unikornv1.Read, unikornv1.Update, unikornv1.Delete},
-							}},
-						},
-					},
-				}
-
-				cleanupRole, err := api.InstallFixture(ctx, kube, role)
-				Expect(err).NotTo(HaveOccurred())
-				DeferCleanup(cleanupRole)
-
-				groupID := uuid.NewString()
-
-				group := &unikornv1.Group{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      groupID,
-						Namespace: orgNamespace,
-						Labels: map[string]string{
-							coreconstants.NameLabel:         "sso-group-" + groupID[:8],
-							coreconstants.OrganizationLabel: config.OrgID,
-						},
-					},
-					Spec: unikornv1.GroupSpec{RoleIDs: []string{roleID}},
-				}
-
-				cleanupGroup, err := api.InstallFixture(ctx, kube, group)
-				Expect(err).NotTo(HaveOccurred())
-				DeferCleanup(cleanupGroup)
-
-				seedGroupMember(kube, orgNamespace, groupID, config.UserID)
+				installScopedUserGroup(kube, identityNamespace, orgNamespace)
 
 				// Wait until the user's own ACL carries the scope, so a 403
 				// below comes from the caller guard and not from a stale ACL.

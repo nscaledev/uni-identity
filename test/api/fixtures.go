@@ -137,10 +137,15 @@ func (b *GroupPayloadBuilder) Build() identityopenapi.GroupWrite {
 	return b.group
 }
 
+// TestConnectionIDPrefix starts every SSO connection ID that the suite sends.
+// A real connection ID never starts with it, so a cleanup can tell a record
+// that the suite made from a record of another party.
+const TestConnectionIDPrefix = "con_sso-"
+
 // NewOrganizationSSOPayload returns a valid SSO configuration payload in the
 // trial state, with a connection ID unique to this run.
 func NewOrganizationSSOPayload() identityopenapi.OrganizationSSOWrite {
-	connectionID := "con_" + uniqueName("sso")
+	connectionID := TestConnectionIDPrefix + uniqueName("run")
 
 	return identityopenapi.OrganizationSSOWrite{
 		Spec: identityopenapi.OrganizationSSOSpec{
