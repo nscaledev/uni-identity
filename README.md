@@ -310,8 +310,9 @@ helm upgrade --install --namespace unikorn-identity uni-identity/uni-identity -f
 ### Running Multiple Identity Server Replicas
 
 The identity API server defaults to two replicas. Set `server.replicas` to
-choose another count; this setting applies only to the identity API server,
-not the organization, project, or OAuth2 client controllers.
+choose another count; this setting applies only to the identity API server.
+The controllers have their own counts, which default to one; see
+[Running Multiple Controller Replicas](#running-multiple-controller-replicas).
 
 ```yaml
 server:
@@ -340,6 +341,15 @@ replica, and until it has, replicas may disagree: one can refuse a request that
 another still allows. A newly issued token can likewise fail its first use on
 any replica until that replica's cache has it; see
 [`pkg/oauth2`](pkg/oauth2/README.md#readers).
+
+### Running Multiple Controller Replicas
+
+Set `organizationController.replicas`, `oauth2clientController.replicas` and
+`projectController.replicas` to run standby controllers. Each controller
+always uses leader election, so one replica reconciles at a time and a
+standby takes over when it stops. Each controller Deployment spreads its pods
+across nodes when capacity permits, and has a PodDisruptionBudget that
+permits one unavailable pod during voluntary disruption.
 
 ### Installing the Management Plugin
 

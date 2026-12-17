@@ -312,6 +312,63 @@ pdb=$(helm template test "$CHART" | awk 'BEGIN { RS="---" } /kind: PodDisruption
 [[ $(grep -c '^  maxUnavailable: 1$' <<<"$pdb") -eq 1 ]] || die "expected identity server PDB to allow one unavailable pod"
 [[ $(grep -c '^      app: test-server$' <<<"$pdb") -eq 1 ]] || die "expected identity server PDB selector"
 
+# Each controller's replica count is set by <component>.replicas, the key
+# deployment wrappers override, and defaults to one. Every controller spreads
+# across nodes and has a PodDisruptionBudget, named after its Deployment, over
+# the same pods; the name includes the release so two releases can share a
+# namespace. Standbys wait on a leader election Lease, so each controller's
+# service account must be able to create, get and update Leases in the release
+# namespace ("default" under helm template).
+controllers=(
+	organizationController=test-organization-controller
+	oauth2clientController=test-oauth2client-controller
+	projectController=test-project-controller
+)
+out=$(helm template test "$CHART")
+sets=()
+for pair in "${controllers[@]}"; do
+	name="${pair#*=}"
+	[[ "$(name="$name" yq -N 'select(.kind == "Deployment" and .metadata.name == strenv(name)) | .spec.replicas' <<<"$out")" == 1 ]] ||
+		die "expected one $name replica by default"
+	sets+=(--set "${pair%%=*}.replicas=3")
+done
+scaled=$(helm template test "$CHART" "${sets[@]}")
+
+# The server is checked above; any other Deployment must be listed here.
+[[ "$(yq -N -r 'select(.kind == "Deployment") | .metadata.name' <<<"$scaled" | wc -l)" -eq $((${#controllers[@]} + 1)) ]] ||
+	die "expected $((${#controllers[@]} + 1)) Deployments; give any new one a replica value and add it here"
+
+for pair in "${controllers[@]}"; do
+	name="${pair#*=}"
+	deployment=$(name="$name" yq 'select(.kind == "Deployment" and .metadata.name == strenv(name))' <<<"$scaled")
+	[[ "$(yq '.spec.replicas' <<<"$deployment")" == 3 ]] || die "expected ${pair%%=*}.replicas to set $name replicas"
+	app=$(yq -r '.spec.template.metadata.labels.app' <<<"$deployment")
+	[[ "$app" == "$name" ]] || die "expected $name pods to have app label $name"
+	[[ "$(yq -o=json -I=0 '.spec.template.spec.topologySpreadConstraints[0] | [.maxSkew, .topologyKey, .whenUnsatisfiable, .labelSelector.matchLabels.app]' <<<"$deployment")" == \
+		"[1,\"kubernetes.io/hostname\",\"ScheduleAnyway\",\"$app\"]" ]] ||
+		die "expected $name to spread its own pods across nodes, one at a time, without blocking scheduling"
+	[[ "$(app="$app" yq -N -r '
+		select(.kind == "PodDisruptionBudget" and .spec.selector.matchLabels.app == strenv(app)) |
+		.metadata.name + " " + (.spec.maxUnavailable | tostring)
+	' <<<"$scaled")" == "$name 1" ]] || die "expected a PodDisruptionBudget named $name for $name"
+
+	sa=$(yq -r '.spec.template.spec.serviceAccountName' <<<"$deployment")
+	[[ "$(sa="$sa" yq -N -r 'select(.kind == "ServiceAccount" and .metadata.name == strenv(sa)) | .metadata.name' <<<"$scaled")" == "$sa" ]] ||
+		die "expected a ServiceAccount $sa for $name"
+	role=$(sa="$sa" yq -N -r '
+		select(.kind == "RoleBinding" and (.subjects | any_c(.kind == "ServiceAccount" and .name == strenv(sa) and .namespace == "default"))) |
+		select(.roleRef.apiGroup == "rbac.authorization.k8s.io" and .roleRef.kind == "Role") | .roleRef.name
+	' <<<"$scaled")
+	[[ -n "$role" && "$role" != *$'\n'* ]] || die "expected one RoleBinding of $sa to a Role"
+	verbs=$(role="$role" yq -N -r '
+		select(.kind == "Role" and .metadata.name == strenv(role)) | .rules[] |
+		select((.apiGroups | any_c(. == "coordination.k8s.io")) and (.resources | any_c(. == "leases"))) | .verbs[]
+	' <<<"$scaled")
+	for verb in create get update; do
+		grep -qx "$verb" <<<"$verbs" || die "expected Role $role to $verb Leases for $name"
+	done
+done
+
 # The load test installs with test-values.yaml then load-values.yaml. It must
 # run at production's ACL cache timeout, not the short one the integration
 # tests use.

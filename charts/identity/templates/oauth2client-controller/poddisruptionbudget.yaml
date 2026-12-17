@@ -1,0 +1,1 @@
+{{ include "unikorn.podDisruptionBudget" (list . (printf "%s-oauth2client-controller" .Release.Name)) }}

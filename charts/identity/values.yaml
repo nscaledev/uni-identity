@@ -39,6 +39,10 @@ server:
 
 # Organization controller specifc configuration.
 organizationController:
+  # Number of replicas. Leader election is always on, so one replica
+  # reconciles at a time and the rest stand by to take over.
+  replicas: 1
+
   # Allows override of the image.
   image:
 
@@ -50,6 +54,10 @@ organizationController:
 
 # Oauth2 client controller specific configuration.
 oauth2clientController:
+  # Number of replicas. Leader election is always on, so one replica
+  # reconciles at a time and the rest stand by to take over.
+  replicas: 1
+
   # Allows override of the image.
   image:
 
@@ -61,6 +69,10 @@ oauth2clientController:
 
 # Project controller specific configuration.
 projectController:
+  # Number of replicas. Leader election is always on, so one replica
+  # reconciles at a time and the rest stand by to take over.
+  replicas: 1
+
   # Allows override of the image.
   image:
 
