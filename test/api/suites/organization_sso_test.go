@@ -41,6 +41,7 @@ import (
 	identityopenapi "github.com/unikorn-cloud/identity/pkg/openapi"
 	"github.com/unikorn-cloud/identity/test/api"
 
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -213,6 +214,40 @@ func installScopedUserGroup(kube kubeclient.Client, identityNamespace, orgNamesp
 	seedGroupMember(kube, orgNamespace, groupID, config.UserID)
 }
 
+// ssoTag returns the entity tag of an SSO response and fails the spec when it
+// has none.
+func ssoTag(response *http.Response) string {
+	GinkgoHelper()
+
+	tag := response.Header.Get("ETag")
+	Expect(tag).NotTo(BeEmpty(), "the response carries no ETag header")
+
+	return tag
+}
+
+// ssoRecordKey is the key of the SSO record of the test organization.
+func ssoRecordKey(orgNamespace string) kubeclient.ObjectKey {
+	GinkgoHelper()
+
+	organizationID, err := ids.ParseOrganizationID(config.OrgID)
+	Expect(err).NotTo(HaveOccurred())
+
+	return kubeclient.ObjectKey{Namespace: orgNamespace, Name: sso.Name(organizationID)}
+}
+
+// labelSSORecord sets a label on the stored record through the Kubernetes API.
+// A label is metadata, so the generation, and with it the entity tag, stays.
+func labelSSORecord(kube kubeclient.Client, orgNamespace, value string) {
+	GinkgoHelper()
+
+	record := &unikornv1.OrganizationSSO{}
+	Expect(kube.Get(ctx, ssoRecordKey(orgNamespace), record)).To(Succeed())
+
+	patch := kubeclient.MergeFrom(record.DeepCopy())
+	record.Labels["example.com/sso-suite"] = value
+	Expect(kube.Patch(ctx, record, patch)).To(Succeed())
+}
+
 var _ = Describe("Organization SSO configuration", Serial, func() {
 	var (
 		kube              kubeclient.Client
@@ -382,6 +417,191 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				Expect(gone.StatusCode()).To(Equal(http.StatusNotFound), string(gone.Body))
 				Expect(gone.JSON404).NotTo(BeNil())
 				Expect(gone.JSON404.Error).To(Equal(coreopenapi.NotFound))
+			})
+
+			It("should accept tags without a name and refuse a PUT whose tag is older than the stored record", func() {
+				payload := api.NewOrganizationSSOPayload()
+				tags := coreopenapi.TagList{{Name: "suite", Value: "sso"}}
+				payload.Metadata = &identityopenapi.OrganizationSSOWriteMetadata{Tags: &tags}
+
+				created := callUntil(func() (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.CreateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+				}, func(r *identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(created.StatusCode()).To(Equal(http.StatusCreated), string(created.Body))
+				deleteSSORecordAtEnd(kube, orgNamespace)
+				Expect(created.JSON201).NotTo(BeNil())
+				Expect(created.JSON201.Metadata.Name).To(Equal("sso"))
+				Expect(created.JSON201.Metadata.Tags).To(HaveValue(Equal(tags)))
+
+				read := ssoTag(created.HTTPResponse)
+
+				firstName := "first writer"
+				first := payload
+				first.Spec.ConnectionName = &firstName
+
+				updated := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, read, first)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(updated.StatusCode()).To(Equal(http.StatusOK), string(updated.Body))
+				Expect(ssoTag(updated.HTTPResponse)).NotTo(Equal(read), "a change of the spec must give a new tag")
+
+				secondName := "second writer"
+				second := payload
+				second.Spec.ConnectionName = &secondName
+
+				stale := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, read, second)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(stale.StatusCode()).To(Equal(http.StatusConflict), string(stale.Body))
+				Expect(stale.JSON409).NotTo(BeNil())
+				Expect(stale.JSON409.Error).To(Equal(coreopenapi.Conflict))
+				Expect(stale.JSON409.ErrorDescription).To(Equal(sso.ChangedDescription))
+
+				current := callUntil(func() (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+				}, func(r *identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(current.StatusCode()).To(Equal(http.StatusOK), string(current.Body))
+				Expect(current.JSON200).NotTo(BeNil())
+				Expect(current.JSON200.Spec.ConnectionName).To(HaveValue(Equal(firstName)))
+			})
+
+			It("should accept a PUT and a DELETE after a label change on the record", func() {
+				payload := api.NewOrganizationSSOPayload()
+
+				created := callUntil(func() (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.CreateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+				}, func(r *identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(created.StatusCode()).To(Equal(http.StatusCreated), string(created.Body))
+				deleteSSORecordAtEnd(kube, orgNamespace)
+
+				labelSSORecord(kube, orgNamespace, "before-put")
+
+				name := "after a label change"
+				update := payload
+				update.Spec.ConnectionName = &name
+
+				updated := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, ssoTag(created.HTTPResponse), update)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(updated.StatusCode()).To(Equal(http.StatusOK), string(updated.Body))
+				Expect(updated.JSON200).NotTo(BeNil())
+				Expect(updated.JSON200.Spec.ConnectionName).To(HaveValue(Equal(name)))
+
+				record := &unikornv1.OrganizationSSO{}
+				Expect(kube.Get(ctx, ssoRecordKey(orgNamespace), record)).To(Succeed())
+				Expect(record.Labels).To(HaveKeyWithValue("example.com/sso-suite", "before-put"), "a PUT must keep a label that another writer set")
+				Expect(record.Labels).To(HaveKeyWithValue(coreconstants.NameLabel, "sso"))
+
+				labelSSORecord(kube, orgNamespace, "before-delete")
+
+				removed := callUntil(func() (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.DeleteOrganizationSSOWithResponse(ctx, config.OrgID, ssoTag(updated.HTTPResponse))
+				}, func(r *identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(removed.StatusCode()).To(Equal(http.StatusOK), string(removed.Body))
+				Expect(kerrors.IsNotFound(kube.Get(ctx, ssoRecordKey(orgNamespace), &unikornv1.OrganizationSSO{}))).To(BeTrue(), "the DELETE must remove the record")
+			})
+
+			It("should refuse a DELETE whose read predates a delete and a create of the record", func() {
+				payload := api.NewOrganizationSSOPayload()
+
+				created := callUntil(func() (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.CreateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+				}, func(r *identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(created.StatusCode()).To(Equal(http.StatusCreated), string(created.Body))
+				deleteSSORecordAtEnd(kube, orgNamespace)
+
+				read := ssoTag(created.HTTPResponse)
+
+				record := &unikornv1.OrganizationSSO{}
+				Expect(kube.Get(ctx, ssoRecordKey(orgNamespace), record)).To(Succeed())
+				Expect(kube.Delete(ctx, record)).To(Succeed())
+
+				recreated := callUntil(func() (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.CreateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+				}, func(r *identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(recreated.StatusCode()).To(Equal(http.StatusCreated), string(recreated.Body))
+				deleteSSORecordAtEnd(kube, orgNamespace)
+				Expect(ssoTag(recreated.HTTPResponse)).NotTo(Equal(read), "a new create must give a new tag")
+
+				stale := callUntil(func() (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.DeleteOrganizationSSOWithResponse(ctx, config.OrgID, read)
+				}, func(r *identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(stale.StatusCode()).To(Equal(http.StatusConflict), string(stale.Body))
+				Expect(stale.JSON409).NotTo(BeNil())
+				Expect(stale.JSON409.Error).To(Equal(coreopenapi.Conflict))
+				Expect(stale.JSON409.ErrorDescription).To(Equal(sso.ChangedDescription))
+
+				current := callUntil(func() (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+				}, func(r *identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(current.StatusCode()).To(Equal(http.StatusOK), string(current.Body))
+				Expect(current.JSON200).NotTo(BeNil())
+				Expect(current.JSON200.Spec.ConnectionId).To(HaveValue(Equal(*payload.Spec.ConnectionId)))
+			})
+
+			It("should refuse a PUT and a DELETE that carry no entity tag with 400", func() {
+				payload := api.NewOrganizationSSOPayload()
+
+				update := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, "", payload)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(update.StatusCode()).To(Equal(http.StatusBadRequest), string(update.Body))
+				Expect(update.JSON400).NotTo(BeNil())
+				Expect(update.JSON400.Error).To(Equal(coreopenapi.InvalidRequest))
+				Expect(update.JSON400.ErrorDescription).To(ContainSubstring("If-Match"))
+
+				remove := callUntil(func() (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.DeleteOrganizationSSOWithResponse(ctx, config.OrgID, "")
+				}, func(r *identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(remove.StatusCode()).To(Equal(http.StatusBadRequest), string(remove.Body))
+				Expect(remove.JSON400).NotTo(BeNil())
+				Expect(remove.JSON400.Error).To(Equal(coreopenapi.InvalidRequest))
+				Expect(remove.JSON400.ErrorDescription).To(ContainSubstring("If-Match"))
+			})
+		})
+	})
+
+	Context("When a client writes an SSO record to the Kubernetes API directly", func() {
+		Describe("Given a state that needs a connection and no connection ID", func() {
+			BeforeEach(func() {
+				if kube == nil {
+					Skip("no kubeconfig: this spec writes to the Kubernetes API")
+				}
+			})
+
+			It("should refuse the record with the connection rule of the CRD", func() {
+				empty := ""
+
+				for _, spec := range []unikornv1.OrganizationSSOSpec{
+					{State: unikornv1.OrganizationSSOStateTrial},
+					{State: unikornv1.OrganizationSSOStateEnforced, ConnectionID: &empty},
+				} {
+					record := &unikornv1.OrganizationSSO{
+						ObjectMeta: metav1.ObjectMeta{Namespace: orgNamespace, Name: uuid.NewString()},
+						Spec:       spec,
+					}
+
+					err := kube.Create(ctx, record)
+					if err == nil {
+						DeferCleanup(func() error { return kubeclient.IgnoreNotFound(kube.Delete(ctx, record)) })
+					}
+
+					Expect(kerrors.IsInvalid(err)).To(BeTrue(), "the API server must refuse state %s with no connection ID: %v", spec.State, err)
+					Expect(err.Error()).To(ContainSubstring("connectionID is required when the state is trial, enabled or enforced"))
+				}
 			})
 		})
 	})
