@@ -8,7 +8,8 @@ record per organization.
 The intended caller is org-service. It will write the record when an
 administrator sets up SSO or changes its state, and read it when a user joins.
 The intended reader of the CRD is uni-auth0, which will reconcile connections
-and auto-membership from it. Neither of them exists yet.
+and auto-membership from it. Neither the org-service caller nor the uni-auth0
+reconciler of the record exists yet.
 
 ## Routes
 
@@ -39,8 +40,9 @@ change while the tag stays. PUT and DELETE must send the tag of their read in
 A change of the spec gives a new generation. A delete and a new create give a
 new UID. A change of labels or annotations changes neither, so a label that
 another writer sets does not make a later write fail. A PUT keeps such a label
-and sets the labels that identity needs again. The record has no description,
-because a description is an annotation. The write metadata carries only tags.
+and sets the labels that identity needs again. The record has no description.
+A description is an annotation, and the tag does not version annotations. The
+write metadata carries only tags.
 
 RFC 9110 gives 412 for a failed precondition, and RFC 6585 gives 428 for a
 missing one. These routes give 409 and 400. The platform specification asks
@@ -64,7 +66,7 @@ does not exist yet. Each handler checks the namespace after the lookup. `GET`,
 `PUT` and `DELETE` return 404, because no record can exist. `POST` returns 409
 with the description `organization is not provisioned`.
 
-These answers need a call that reaches the handler. An impersonated write
+These answers need a call that reaches the handler. An impersonated call
 whose user has no global role binding fails earlier, in the ACL build. That
 build looks up the organization namespace, finds none and returns 500.
 
@@ -154,7 +156,7 @@ carries the same resource ID. This includes a refused create and a delete, which
 body. Get states no primary decision. For an impersonated write, the audit actor is the
 calling system account. In the intended use, that account is org-service.
 
-The resource ID holds for each audit record that the handler writes. A request
+The resource ID holds for each request that reaches the handler. A request
 that the request validator refuses never reaches the handler. Its audit record
 carries no resource ID. An example is a PUT with no `If-Match`.
 
