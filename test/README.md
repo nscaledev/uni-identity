@@ -62,6 +62,8 @@ Required variables:
   by subject, so on a long-lived environment use a fixed suffix; a new suffix adds one global user
   per created user, and nothing can delete them through the API. The kind fixtures write a random
   suffix for each run.
+- `TEST_USER_ID` — organization user ID of the user behind `USER_AUTH_TOKEN`. The group specs
+  fail without it, and the SSO specs that put that user into a scoped group skip without it.
 
 Optional variables for richer coverage:
 
@@ -91,6 +93,23 @@ Notes:
   cluster access via `KUBECONFIG`. They discover the identity and organization namespaces from
   `TEST_ORG_ID`, and skip when no kubeconfig is configured (an HTTP-API-only run); a present but
   broken `KUBECONFIG` fails fast.
+- The organization SSO specs (`suites/organization_sso_test.go`) read the SSO record of
+  `TEST_ORG_ID` through `KUBECONFIG` before any SSO call. When a record exists, the spec fails at
+  once and leaves the record unchanged, also when an interrupted earlier run of the suite made it.
+  At the end of a spec, the kubeconfig cleanup removes the record only when its connection ID
+  starts with `con_sso-`. Every connection ID that the suite sends starts with this prefix. Remove
+  a record left by an earlier run before you run the suite again. Without a kubeconfig this check
+  does not run. The service account spec then still calls every SSO route for `TEST_ORG_ID`, and
+  relies on the server to refuse each call.
+- The SSO spec of a user in a scoped group skips without a kubeconfig, and skips when
+  `USER_AUTH_TOKEN` or `TEST_USER_ID` is not set.
+- The SSO spec of a system account that impersonates a user skips without a kubeconfig, and
+  skips when `TEST_USER_ID` is not set. It also skips when the identity namespace holds no role
+  labelled `unikorn-cloud.org/name: ci-sso-service`. Only `hack/ci/test-values.yaml` adds that
+  role, so the spec runs in kind only. It issues its own client certificate through cert-manager
+  (`unikorn-client-issuer`), with the CN `ci-sso-service` that `hack/ci/test-values.yaml` maps to
+  that role, which holds `identity:organizations/sso`. It trusts the CA in `IDENTITY_CA_CERT`, else
+  `SSL_CERT_FILE`, else the system roots.
 
 ### Nightly against staging
 

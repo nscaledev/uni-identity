@@ -137,29 +137,23 @@ func (b *GroupPayloadBuilder) Build() identityopenapi.GroupWrite {
 	return b.group
 }
 
-// OrganizationSSOPayloadBuilder builds SSO configuration payloads for testing.
-type OrganizationSSOPayloadBuilder struct {
-	sso identityopenapi.OrganizationSSOWrite
-}
+// TestConnectionIDPrefix starts every SSO connection ID that the suite sends.
+// An identity provider connection ID is "con_" followed by letters and digits,
+// with no "-", so it never starts with this prefix.  A cleanup relies on that
+// to tell a record that the suite made from a record of another party.
+const TestConnectionIDPrefix = "con_sso-"
 
-// NewOrganizationSSOPayload creates a valid SSO configuration payload in the
-// trial state.
-func NewOrganizationSSOPayload() *OrganizationSSOPayloadBuilder {
-	connectionID := "con_" + uniqueName("sso")
+// NewOrganizationSSOPayload returns a valid SSO configuration payload in the
+// trial state, with a connection ID unique to this run.
+func NewOrganizationSSOPayload() identityopenapi.OrganizationSSOWrite {
+	connectionID := TestConnectionIDPrefix + uniqueName("run")
 
-	return &OrganizationSSOPayloadBuilder{
-		sso: identityopenapi.OrganizationSSOWrite{
-			Spec: identityopenapi.OrganizationSSOSpec{
-				State:        identityopenapi.OrganizationSSOStateTrial,
-				ConnectionId: &connectionID,
-			},
+	return identityopenapi.OrganizationSSOWrite{
+		Spec: identityopenapi.OrganizationSSOSpec{
+			State:        identityopenapi.OrganizationSSOStateTrial,
+			ConnectionId: &connectionID,
 		},
 	}
-}
-
-// Build returns the typed SSO configuration payload.
-func (b *OrganizationSSOPayloadBuilder) Build() identityopenapi.OrganizationSSOWrite {
-	return b.sso
 }
 
 // findOrphanedGroupID attempts to find a group by name when the ID wasn't captured during creation.

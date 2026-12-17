@@ -20,11 +20,16 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -33,6 +38,7 @@ import (
 	coreclient "github.com/unikorn-cloud/core/pkg/testing/client"
 	"github.com/unikorn-cloud/identity/pkg/ids"
 	identityopenapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
 // GinkgoLogger implements the Logger interface for Ginkgo tests.
@@ -49,6 +55,11 @@ type APIClient struct {
 	config    *TestConfig
 	baseURL   string
 	endpoints *Endpoints
+	// transport, when set, replaces http.DefaultTransport for generated calls.
+	transport http.RoundTripper
+	// impersonatedPrincipal, when set, is the encoded X-Principal header.
+	// Generated calls then also send X-Impersonate: true.
+	impersonatedPrincipal string
 }
 
 func tokenExchangeGrantType() string {
@@ -107,6 +118,54 @@ func NewAPIClientWithConfig(config *TestConfig) *APIClient {
 	return newAPIClientWithConfig(config, config.BaseURL)
 }
 
+// ErrNoCACertificate is returned when a CA file holds no PEM certificate.
+var ErrNoCACertificate = errors.New("no certificate in CA file")
+
+// NewImpersonatingAPIClient builds a client that authenticates as a system
+// account with an mTLS client certificate and impersonates the user with the
+// given subject in the test organization, as the organization service does.
+// It sends no bearer token: with one, the server authenticates the token and
+// not the certificate.  caCertPath names the PEM file of the ingress CA; empty
+// means the system roots.
+func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
+	tlsConfig := &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS12,
+	}
+
+	if caCertPath != "" {
+		caCert, err := os.ReadFile(caCertPath)
+		if err != nil {
+			return nil, fmt.Errorf("reading CA file %s: %w", caCertPath, err)
+		}
+
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caCert) {
+			return nil, fmt.Errorf("%w: %s", ErrNoCACertificate, caCertPath)
+		}
+
+		tlsConfig.RootCAs = pool
+	}
+
+	data, err := json.Marshal(principal.Principal{
+		OrganizationIDs: []string{config.OrgID},
+		Type:            identityopenapi.User,
+		Actor:           subject,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encoding principal: %w", err)
+	}
+
+	clientConfig := *config
+	clientConfig.AuthToken = ""
+
+	client := newAPIClientWithConfig(&clientConfig, clientConfig.BaseURL)
+	client.transport = &http.Transport{TLSClientConfig: tlsConfig}
+	client.impersonatedPrincipal = base64.RawURLEncoding.EncodeToString(data)
+
+	return client, nil
+}
+
 // common constructor logic.
 func newAPIClientWithConfig(config *TestConfig, baseURL string) *APIClient {
 	coreClient := coreclient.NewAPIClient(baseURL, config.AuthToken, config.RequestTimeout, &GinkgoLogger{})
@@ -124,17 +183,22 @@ func newAPIClientWithConfig(config *TestConfig, baseURL string) *APIClient {
 // generated builds the code-generated OpenAPI client against the same base URL,
 // timeout and bearer token as the hand-rolled methods.  It gives tests the
 // generated response structs (JSON200, JSON403, ...) instead of raw bytes.
-// The HTTP client deliberately leaves Transport nil so it picks up any
+// A client without its own transport leaves Transport nil, so it picks up any
 // http.DefaultTransport the suite has patched for the self-signed ingress CA.
 func (c *APIClient) generated() (*identityopenapi.ClientWithResponses, error) {
 	authToken := c.config.AuthToken
 
 	client, err := identityopenapi.NewClientWithResponses(
 		c.baseURL,
-		identityopenapi.WithHTTPClient(&http.Client{Timeout: c.config.RequestTimeout}),
+		identityopenapi.WithHTTPClient(&http.Client{Timeout: c.config.RequestTimeout, Transport: c.transport}),
 		identityopenapi.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
 			if authToken != "" {
 				req.Header.Set("Authorization", "Bearer "+authToken)
+			}
+
+			if c.impersonatedPrincipal != "" {
+				req.Header.Set(principal.Header, c.impersonatedPrincipal)
+				req.Header.Set(principal.ImpersonateHeader, "true")
 			}
 
 			return nil
@@ -219,80 +283,92 @@ func (c *APIClient) GetOrganizationWithResponse(ctx context.Context, orgID strin
 	return response, nil
 }
 
-// sendOrganizationSSO sends one SSO request to a path from Endpoints, with the
-// bearer token, and parses the response with a generated parser, so tests keep
-// the typed error body.  A nil payload sends no body.
-func sendOrganizationSSO[T any](ctx context.Context, c *APIClient, method, path string, payload *identityopenapi.OrganizationSSOWrite, parse func(*http.Response) (T, error)) (T, error) {
-	var (
-		zero T
-		body io.Reader
-	)
-
-	if payload != nil {
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return zero, fmt.Errorf("marshaling sso configuration: %w", err)
-		}
-
-		body = bytes.NewReader(data)
-	}
-
-	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
-	if err != nil {
-		return zero, fmt.Errorf("building sso request: %w", err)
-	}
-
-	if payload != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-
-	if c.config.AuthToken != "" {
-		request.Header.Set("Authorization", "Bearer "+c.config.AuthToken)
-	}
-
-	client := &http.Client{Timeout: c.config.RequestTimeout}
-
-	response, err := client.Do(request)
-	if err != nil {
-		return zero, fmt.Errorf("sending sso request %s %s: %w", method, path, err)
-	}
-
-	defer response.Body.Close()
-
-	parsed, err := parse(response)
-	if err != nil {
-		return zero, fmt.Errorf("parsing sso response %s %s: %w", method, path, err)
-	}
-
-	return parsed, nil
-}
-
 // GetOrganizationSSOWithResponse gets an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
-// the error body.
+// the body.
 func (c *APIClient) GetOrganizationSSOWithResponse(ctx context.Context, orgID string) (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	return sendOrganizationSSO(ctx, c, http.MethodGet, c.endpoints.GetOrganizationSSO(orgID), nil, identityopenapi.ParseGetApiV1OrganizationsOrganizationIDSsoResponse)
+	client, err := c.generated()
+	if err != nil {
+		return nil, err
+	}
+
+	organizationID, err := ids.ParseOrganizationID(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
+	}
+
+	response, err := client.GetApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID)
+	if err != nil {
+		return nil, fmt.Errorf("getting organization sso: %w", err)
+	}
+
+	return response, nil
 }
 
 // CreateOrganizationSSOWithResponse creates an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
-// the error body.
+// the body.
 func (c *APIClient) CreateOrganizationSSOWithResponse(ctx context.Context, orgID string, payload identityopenapi.OrganizationSSOWrite) (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	return sendOrganizationSSO(ctx, c, http.MethodPost, c.endpoints.CreateOrganizationSSO(orgID), &payload, identityopenapi.ParsePostApiV1OrganizationsOrganizationIDSsoResponse)
+	client, err := c.generated()
+	if err != nil {
+		return nil, err
+	}
+
+	organizationID, err := ids.ParseOrganizationID(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
+	}
+
+	response, err := client.PostApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, payload)
+	if err != nil {
+		return nil, fmt.Errorf("creating organization sso: %w", err)
+	}
+
+	return response, nil
 }
 
 // UpdateOrganizationSSOWithResponse updates an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
-// the error body.
+// the body.
 func (c *APIClient) UpdateOrganizationSSOWithResponse(ctx context.Context, orgID string, payload identityopenapi.OrganizationSSOWrite) (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	return sendOrganizationSSO(ctx, c, http.MethodPut, c.endpoints.UpdateOrganizationSSO(orgID), &payload, identityopenapi.ParsePutApiV1OrganizationsOrganizationIDSsoResponse)
+	client, err := c.generated()
+	if err != nil {
+		return nil, err
+	}
+
+	organizationID, err := ids.ParseOrganizationID(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
+	}
+
+	response, err := client.PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, payload)
+	if err != nil {
+		return nil, fmt.Errorf("updating organization sso: %w", err)
+	}
+
+	return response, nil
 }
 
 // DeleteOrganizationSSOWithResponse deletes an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
-// the error body.
+// the body.
 func (c *APIClient) DeleteOrganizationSSOWithResponse(ctx context.Context, orgID string) (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	return sendOrganizationSSO(ctx, c, http.MethodDelete, c.endpoints.DeleteOrganizationSSO(orgID), nil, identityopenapi.ParseDeleteApiV1OrganizationsOrganizationIDSsoResponse)
+	client, err := c.generated()
+	if err != nil {
+		return nil, err
+	}
+
+	organizationID, err := ids.ParseOrganizationID(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
+	}
+
+	response, err := client.DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID)
+	if err != nil {
+		return nil, fmt.Errorf("deleting organization sso: %w", err)
+	}
+
+	return response, nil
 }
 
 // ListProjects lists all projects in an organization.
