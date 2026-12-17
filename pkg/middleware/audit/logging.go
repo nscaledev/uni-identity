@@ -33,6 +33,7 @@ import (
 	"github.com/unikorn-cloud/core/pkg/server/middleware/routeresolver"
 	"github.com/unikorn-cloud/identity/pkg/authz"
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -243,6 +244,25 @@ func caller(r *http.Request, holder *authorization.Holder) *authorization.Info {
 	return info
 }
 
+// delegated is who an impersonated call acts for, and nil for any other call.
+// Like caller, it reads the holder first, for audit running outside
+// authentication, and then the request context.
+func delegated(r *http.Request, holder *authorization.Holder) *Principal {
+	p := holder.Impersonated()
+	if p == nil {
+		p = principal.ImpersonatedFromContext(r.Context())
+	}
+
+	if p == nil {
+		return nil
+	}
+
+	return &Principal{
+		Subject: p.Actor,
+		Type:    string(p.Type),
+	}
+}
+
 // serve runs the handler and returns the status it answered with.  A panic is
 // reported rather than allowed to skip the record, because a request that
 // crashed is still one that was attempted; it counts as a 500.
@@ -303,6 +323,13 @@ func (l *Logger) handle(w http.ResponseWriter, r *http.Request, next http.Handle
 	}
 
 	record := l.record(r, info, recorder, capture, status)
+
+	// Only a system account can impersonate.  RBAC ignores X-Impersonate from
+	// any other caller, which then acts with its own authority, so its record
+	// names no principal.
+	if info.CanImpersonate() {
+		record.Actor.Principal = delegated(r, holder)
+	}
 
 	// The response is already written by the time we get here, because the
 	// capture writes through, so a sink costs the client nothing.  See the

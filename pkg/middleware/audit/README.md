@@ -39,6 +39,39 @@ minimum, not a maximum, and `client` is additional to it.
 
 [spec-audit]: https://github.com/nscaledev/uni-specifications/blob/main/SPECIFICATION.md#92-audit-logging
 
+`actor.subject` is the authenticated caller on every record. For a user or a
+service account, it is the token subject. For a system account, it is the
+certificate common name.
+
+An impersonated call is a system account that calls with `X-Impersonate: true`.
+Its record also carries `actor.principal`: the `subject` and `type` of the
+principal that the call acts for, as the system account asserted them in
+`X-Principal`. Every other record omits `actor.principal`. This includes a
+system-account call that sends `X-Principal` for attribution only. It also
+includes a user or service account that sends `X-Impersonate`, because RBAC
+ignores that header from any caller but a system account. So an impersonated
+SSO write by org-service for a user reads
+`{"subject":"<org-service CN>","principal":{"subject":"<user>","type":"user"}}`.
+
+For an impersonated call, the two fields match the annotations of a resource
+that the call creates. `actor.subject` is the `unikorn-cloud.org/creator`
+value. `actor.principal.subject` is the `unikorn-cloud.org/creator-principal`
+value. Section 4.6 of the [platform specification][spec] makes the principal
+the authoritative actor under impersonation. The record carries it in
+`actor.principal`. It keeps `actor.subject` as the authenticated caller, so
+that field has one meaning on every record. A consumer that asks for whom an
+impersonated change was made reads `actor.principal.subject`.
+
+Section 4.6 also asks that the record names a principal that a call sends for
+attribution only, without `X-Impersonate`. The record does not carry that
+principal. It names only the calling system account. The
+`unikorn-cloud.org/creator-principal` annotation of a resource that the call
+creates names the principal.
+
+<!-- prose-lint-off -->
+[spec]: https://github.com/nscaledev/uni-specifications/blob/main/SPECIFICATION.md
+<!-- prose-lint-on -->
+
 ## What a record has to answer
 
 A reader should not need another system to make sense of a record.
@@ -206,6 +239,10 @@ outside the validator and the validator rejects it. Run inside the validator, au
 those rejections. The holder is optional: audit falls back to the caller in the request context, so
 a service changes nothing until it moves audit outermost. An unauthenticated request has nobody to
 hold to account and is not recorded.
+
+For an impersonated call, the validator also holds the principal. It does so
+before the ACL lookup, so the record of a call that the lookup refuses still
+names the principal.
 
 A service moves audit outermost by listing it after the validator in its generated router's
 middleware list, which wraps in list order. Identity itself has not moved yet, so in identity a

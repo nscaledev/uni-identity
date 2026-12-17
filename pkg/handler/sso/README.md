@@ -113,8 +113,12 @@ A human grant takes effect only inside an impersonated system-account call.
 Create, update and delete each state a primary decision. The object of that decision is
 the record ID (`sso.ID`). So every audit record of one organization's SSO configuration
 carries the same resource ID. This includes a refused create and a delete, which has no
-body. Get states no primary decision. For an impersonated write, the audit actor is the
-calling system account. In the intended use, that account is org-service.
+body. Get states no primary decision.
+The audit record of an impersonated write names both parties.
+`actor.subject` is the calling system account. In the intended use, that
+account is org-service. `actor.principal` is the principal that the write acts
+for, with its subject and type. An admitted write always has type `user`. See
+[`pkg/middleware/audit`](../../middleware/audit/README.md).
 
 ## Invariants
 

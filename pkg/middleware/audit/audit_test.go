@@ -38,6 +38,7 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/middleware/audit"
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
 	"github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -867,4 +868,98 @@ func TestPanicIsRecordedAndPropagated(t *testing.T) {
 	require.Len(t, audits, 1)
 	require.Equal(t, &audit.Operation{Verb: "delete"}, audits[0].values["operation"])
 	require.Equal(t, &audit.Result{Status: http.StatusInternalServerError}, audits[0].values["result"])
+}
+
+// exerciseImpersonation runs a delete through the middleware as caller
+// "org-service" of the given account type, with principal alice@example.com in
+// the request context, the way the validator leaves them when audit runs inside
+// it.  SystemAccount stays unset, as the remote authorizer leaves it.
+func exerciseImpersonation(t *testing.T, accountType openapi.AuthClaimsAcctype, principalType openapi.AuthClaimsAcctype, impersonate bool) *recorder {
+	t.Helper()
+
+	rec := &recorder{}
+
+	request := httptest.NewRequest(http.MethodDelete, "https://identity.example.com/anything", strings.NewReader("{}"))
+
+	ctx := log.IntoContext(request.Context(), logr.New(rec))
+	ctx = authorization.NewContext(ctx, &authorization.Info{
+		Userinfo: &openapi.Userinfo{
+			Sub:                       "org-service",
+			HttpsunikornCloudOrgauthz: &openapi.AuthClaims{Acctype: accountType},
+		},
+	})
+	ctx = principal.NewContext(ctx, &principal.Principal{
+		Type:  principalType,
+		Actor: "alice@example.com",
+	})
+
+	if impersonate {
+		ctx = principal.NewImpersonateContext(ctx)
+	}
+
+	handler := audit.New("identity", "v1.2.3").Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authz.Record(r.Context(), primary("identity:organizations/sso", authz.Delete, uuid.MustParse(testObjectID)))
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	handler.ServeHTTP(httptest.NewRecorder(), request.WithContext(ctx))
+
+	return rec
+}
+
+// actorOf returns the JSON encoding of the actor of the one audit line.
+func actorOf(t *testing.T, rec *recorder) string {
+	t.Helper()
+
+	audits := rec.withMessage("audit")
+	require.Len(t, audits, 1)
+
+	actor, ok := audits[0].values["actor"].(*audit.Actor)
+	require.True(t, ok)
+
+	encoded, err := json.Marshal(actor)
+	require.NoError(t, err)
+
+	return string(encoded)
+}
+
+// An impersonated call is a system account acting for a person.  The actor
+// stays the system account, and the person is named beside it.
+func TestImpersonatedRecordNamesThePrincipal(t *testing.T) {
+	t.Parallel()
+
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, true))
+
+	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com","type":"user"}}`, encoded)
+}
+
+// A principal asserted without a type is recorded without a type key, not an
+// empty one.
+func TestImpersonatedRecordOmitsAnUntypedPrincipalType(t *testing.T) {
+	t.Parallel()
+
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.System, "", true))
+
+	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com"}}`, encoded)
+}
+
+// A principal that only attributes the call, with no impersonation, leaves the
+// record as it was: no principal field, not even an empty one.
+func TestAttributedRecordDoesNotChange(t *testing.T) {
+	t.Parallel()
+
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, false))
+
+	require.JSONEq(t, `{"subject":"org-service"}`, encoded)
+}
+
+// Only a system account can impersonate.  A token caller that sends
+// X-Impersonate over mTLS keeps its own authority, so its record names no
+// principal.
+func TestImpersonationByTokenCallerIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.Service, openapi.User, true))
+
+	require.JSONEq(t, `{"subject":"org-service"}`, encoded)
 }

@@ -36,6 +36,7 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
 	"github.com/unikorn-cloud/identity/pkg/middleware/openapi"
 	identityapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
 type auditSink struct {
@@ -71,24 +72,22 @@ func (refusingACLAuthorizer) GetACL(context.Context, string) (*identityapi.Acl, 
 	return nil, errACL
 }
 
-// outermostAudit serves the real identity schema with audit outside the
-// validator, the order where a request the validator rejects still reaches
-// audit, and returns where its records land.
-func outermostAudit(t *testing.T, authorizer openapi.Authorizer) (http.Handler, *auditSink) {
+// validatorBehind serves the real identity schema with the given middleware
+// outside the validator.  The groups handler must not run, so every request
+// the test sends has to be rejected by the validator.
+func validatorBehind(t *testing.T, outer func(http.Handler) http.Handler, authorizer openapi.Authorizer) http.Handler {
 	t.Helper()
 
 	schema, err := helpers.NewSchema(identityapi.GetSwagger)
 	require.NoError(t, err)
 
-	sink := &auditSink{}
-
 	r := chi.NewRouter()
 	r.Use(routeresolver.New(schema).Middleware)
-	r.Use(audit.New("identity", "test", sink).Middleware)
+	r.Use(outer)
 
 	options := &openapi.Options{}
 
-	flags := pflag.NewFlagSet("audit", pflag.ContinueOnError)
+	flags := pflag.NewFlagSet("validator", pflag.ContinueOnError)
 	options.AddFlags(flags)
 
 	require.NoError(t, flags.Parse(nil))
@@ -99,7 +98,18 @@ func outermostAudit(t *testing.T, authorizer openapi.Authorizer) (http.Handler, 
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 
-	return r, sink
+	return r
+}
+
+// outermostAudit serves the real identity schema with audit outside the
+// validator, the order where a request the validator rejects still reaches
+// audit, and returns where its records land.
+func outermostAudit(t *testing.T, authorizer openapi.Authorizer) (http.Handler, *auditSink) {
+	t.Helper()
+
+	sink := &auditSink{}
+
+	return validatorBehind(t, audit.New("identity", "test", sink).Middleware, authorizer), sink
 }
 
 const groupsPath = "/api/v1/organizations/" + membershipOrganizationID + "/groups"
@@ -162,4 +172,102 @@ func TestUnauthenticatedRequestIsNotAudited(t *testing.T) {
 
 	require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
 	require.Empty(t, sink.all())
+}
+
+// accountAuthorizer authenticates every caller as the given account type, then
+// refuses the ACL lookup.
+type accountAuthorizer struct {
+	accountType identityapi.AuthClaimsAcctype
+}
+
+func (a accountAuthorizer) Authorize(*openapi3filter.AuthenticationInput) (*authorization.Info, error) {
+	return authInfoFixture(a.accountType), nil
+}
+
+func (accountAuthorizer) GetACL(context.Context, string) (*identityapi.Acl, error) {
+	return nil, errACL
+}
+
+// principalActor is the person a system account acts for.  It differs from the
+// caller, so a record that confuses the two cannot pass.
+const principalActor = "alice@acme.com"
+
+// A system account acting for a person is recorded with that person, even when
+// the ACL lookup refuses the request.  Any other caller, or a principal that
+// only attributes the call, leaves the record without one.  The caller stays
+// the record's subject throughout.
+func TestValidatorHoldsTheImpersonatedPrincipalForAudit(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name        string
+		accountType identityapi.AuthClaimsAcctype
+		impersonate bool
+		expected    *audit.Principal
+	}{
+		{"system account impersonating", identityapi.System, true, &audit.Principal{Subject: principalActor, Type: "user"}},
+		{"system account attributing", identityapi.System, false, nil},
+		{"service account impersonating", identityapi.Service, true, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler, sink := outermostAudit(t, accountAuthorizer{accountType: test.accountType})
+
+			r := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
+			r.Header.Set("Content-Type", "application/json")
+			addAuthorizationHeader(t, r)
+			addCertificateHeader(t, r, true)
+			addPrincipalHeaderForActor(t, r, principalActor)
+
+			if test.impersonate {
+				r.Header.Set(principal.ImpersonateHeader, "true")
+			}
+
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+
+			require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+
+			records := sink.all()
+			require.Len(t, records, 1)
+			require.Equal(t, userActor, records[0].Actor.Subject)
+			require.Equal(t, test.expected, records[0].Actor.Principal)
+		})
+	}
+}
+
+// The validator holds an impersonated principal only for a system account.  A
+// service account that sends X-Impersonate leaves the holder empty.  The audit
+// record applies the same account-type test again, so the holder is read
+// directly to show the validator's own.
+func TestValidatorHoldsNoPrincipalForAServiceAccount(t *testing.T) {
+	t.Parallel()
+
+	var holder *authorization.Holder
+
+	capture := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, h := authorization.NewHolderContext(r.Context())
+			holder = h
+
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+
+	handler := validatorBehind(t, capture, accountAuthorizer{accountType: identityapi.Service})
+
+	req := httptest.NewRequest(http.MethodPost, groupsPath, strings.NewReader(`{"metadata":{"name":"group"},"spec":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(principal.ImpersonateHeader, "true")
+	addAuthorizationHeader(t, req)
+	addCertificateHeader(t, req, true)
+	addPrincipalHeaderForActor(t, req, principalActor)
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+	require.NotNil(t, holder)
+	require.Nil(t, holder.Impersonated())
 }

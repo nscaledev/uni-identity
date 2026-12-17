@@ -57,3 +57,18 @@ func ImpersonateFromContext(ctx context.Context) bool {
 	v, _ := ctx.Value(impersonateKey).(bool)
 	return v
 }
+
+// ImpersonatedFromContext returns the principal an impersonated request acts
+// for, and nil when the request is not impersonated.
+func ImpersonatedFromContext(ctx context.Context) *Principal {
+	if !ImpersonateFromContext(ctx) {
+		return nil
+	}
+
+	p, err := FromContext(ctx)
+	if err != nil {
+		return nil
+	}
+
+	return p
+}
