@@ -475,6 +475,8 @@ Contract verification runs automatically in CI:
 - **Merges to main**: Verifies contracts under main's commit, then records that commit as deployed to `development`, whether verification passed or failed, so `development` follows the commit that webhook verifications label their results with. A run that published no verification results leaves the earlier record. Only main's tip is recorded.
 - **Webhook runs**: Publish results under the commit that was checked out and verified.
 
+Each run verifies the consumers' main branches and the branches that match this one with pending enabled. It then verifies, without pending, each consumer version that is deployed to an environment or released, so a change that breaks one fails the build. The `CanIDeploy` job checks a pull request against the consumer versions deployed to `development`, so it needs those results.
+
 ### Automated Provider Verification (Webhook)
 
 The repository includes a webhook-triggered workflow (`.github/workflows/pact-verification.yaml`) that automatically verifies contracts when consumers publish new pacts.
