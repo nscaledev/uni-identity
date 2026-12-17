@@ -284,6 +284,20 @@ func ssoCall(t *testing.T, h *Handler, caller ssoCaller, acl *openapi.Acl, metho
 	return w, recorder
 }
 
+// ssoPostRaw sends a POST with a raw body as the organization service.
+func ssoPostRaw(t *testing.T, h *Handler, raw string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	ctx, _ := ssoContext(t, ssoImpersonated, ssoFullACL())
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/organizations/"+ssoOrganization+"/sso", bytes.NewBufferString(raw))
+	r.Header.Set("Content-Type", "application/json")
+
+	w := httptest.NewRecorder()
+	h.PostApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization))
+
+	return w
+}
+
 func ssoRead(t *testing.T, w *httptest.ResponseRecorder) openapi.OrganizationSSORead {
 	t.Helper()
 
@@ -713,6 +727,21 @@ func TestSSOCreate(t *testing.T) {
 		require.Equal(t, sso.ID(organizationID), decision.ObjectID)
 		require.NotEqual(t, ssoOrganization, decision.ObjectID.String())
 		require.True(t, decision.Allowed)
+	})
+
+	t.Run("When the wire body carries metadata tags it stores them", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		w := ssoPostRaw(t, h, `{"metadata":{"tags":[{"name":"env","value":"test"}]},"spec":{"state":"trial","connectionId":"con_1"}}`)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Len(t, record.Spec.Tags, 1)
+		require.Equal(t, "env", record.Spec.Tags[0].Name)
+		require.Equal(t, "test", record.Spec.Tags[0].Value)
 	})
 
 	t.Run("When the state needs a connection the message names the state", func(t *testing.T) {
