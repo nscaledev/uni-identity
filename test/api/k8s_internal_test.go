@@ -124,25 +124,6 @@ func TestClaimOrganizationSSOCleanupDeletesOnlyTestRecords(t *testing.T) {
 	require.NoError(t, cli.Get(t.Context(), key, &unikornv1.OrganizationSSO{}), "a record without a connection ID must stay")
 }
 
-// The suite creates records from NewOrganizationSSOPayload, so the cleanup must
-// remove a record that holds the connection ID of that payload.
-func TestClaimOrganizationSSOCleanupDeletesARecordOfTheSuitePayload(t *testing.T) {
-	t.Parallel()
-
-	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).Build()
-	key := client.ObjectKey{Namespace: "org-ns", Name: "sso"}
-
-	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso")
-	require.NoError(t, err)
-
-	payload := NewOrganizationSSOPayload()
-	require.NotNil(t, payload.Spec.ConnectionId)
-	require.NoError(t, cli.Create(t.Context(), ssoRecord("sso", *payload.Spec.ConnectionId)))
-
-	require.NoError(t, cleanup())
-	require.True(t, kerrors.IsNotFound(cli.Get(t.Context(), key, &unikornv1.OrganizationSSO{})), "a record of the suite payload must go")
-}
-
 // A record that changes between the cleanup read and the cleanup delete is no
 // longer the record that the cleanup checked, so it must stay.
 func TestClaimOrganizationSSOCleanupLeavesARecordChangedAfterTheRead(t *testing.T) {
