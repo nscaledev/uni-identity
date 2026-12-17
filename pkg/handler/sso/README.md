@@ -114,7 +114,7 @@ Create, update and delete each state a primary decision. The object of that deci
 the record ID (`sso.ID`). So every audit record of one organization's SSO configuration
 carries the same resource ID. This includes a refused create and a delete, which has no
 body. Get states no primary decision. For an impersonated write, the audit actor is the
-org-service system account.
+calling system account. In the intended use, that account is org-service.
 
 ## Invariants
 
