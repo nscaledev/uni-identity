@@ -25,8 +25,13 @@ spec:
       openAPIV3Schema:
         description: |-
           OrganizationSSO records the SSO configuration of an organization.  An
-          organization has at most one, because its name derives from the organization
-          ID.  uni-auth0 reads this kind directly, so its spec is a contract with it.
+          organization has at most one, because its name derives from the
+          organization ID.  Only identity writes it, through its API.  uni-auth0 is
+          the intended reader, and reads it directly from the Kubernetes API.  This is
+          an intended exception to the platform rule that a service never reads the
+          CRDs of another service, and it covers only this kind: uni-auth0 already
+          reads User, Organization and OrganizationUser in the same way.  The spec is
+          a contract with uni-auth0.
         properties:
           apiVersion:
             description: |-

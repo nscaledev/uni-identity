@@ -192,8 +192,8 @@ configuration of an organization ([handler/sso](../handler/sso/README.md)). No s
 holds it, `platform-administrator` and `platform-reader` included. Scope matching is exact,
 so `identity:organizations` never covers it.
 
-- org-service holds it through the Role CR that the org-service chart renders for its system
-  account.
+- The intended caller, org-service, will hold it through the Role CR that the
+  org-service chart renders for its system account.
 - An operator grants it to humans with a Role CR in the identity namespace. The role lists
   `create`, `read`, `update` and `delete` on the scope in its `organization` block, because
   group membership never confers the global block.
