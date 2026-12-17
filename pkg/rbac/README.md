@@ -182,7 +182,7 @@ Two organization resources are outside every organization role's write authority
 Upstream provider configuration: `administrator` and `auditor` both hold
 `identity:oauth2providers: [read]`. Writes belong to `platform-administrator` at global
 scope, so an organization cannot delete its own provider and lock its users out of login.
-SSO configuration: no organization role holds `identity:organizations/sso` at all (see
+SSO configuration: no seeded role holds `identity:organizations/sso` (see
 below).
 
 ### Scope held by no seeded role
@@ -205,8 +205,8 @@ so `identity:organizations` never covers it.
   `subjects`: a member that is only in `userIDs` gets no grant.
 - Before the operator deletes that Role CR, the operator removes it from every group, as for
   any external role.
-- A human grant takes effect only inside an impersonated org-service call: the SSO handlers
-  refuse every direct user call.
+- A human grant takes effect only inside an impersonated system-account call:
+  the SSO handlers refuse every direct user call.
 
 `administrator` and `auditor` hold all their authority at organization scope. `user`,
 `reader` and `project-administrator` keep a thin organization-wide read baseline. They place

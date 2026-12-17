@@ -173,14 +173,28 @@ func (c *Client) validate(ctx context.Context, organization *organizations.Meta,
 	return c.validateDefaultGroup(ctx, organization, in.Spec.DefaultGroupId.String())
 }
 
+// InvalidDefaultGroupDescription is the one description of every refused
+// default group.  It states the rule and never the roles or permissions of the
+// group, so the answer is the same for a group that does not exist, a group of
+// another organization, a role that does not resolve and a role that grants
+// more than read.
+const InvalidDefaultGroupDescription = "defaultGroupId does not name a group that can be the default group of this organization: the group must exist in the organization and each of its roles may only read"
+
+// invalidDefaultGroup refuses a default group with the one description.  The
+// cause goes only to the server log.
+func invalidDefaultGroup(cause error) error {
+	return errors.OAuth2InvalidRequest(InvalidDefaultGroupDescription).WithError(cause)
+}
+
 // validateDefaultGroup checks that the group exists in the organization and
-// that its roles confer no authority to change it.
+// that its roles only read.  Every refusal is the same 400; only its cause
+// differs.
 func (c *Client) validateDefaultGroup(ctx context.Context, organization *organizations.Meta, groupID string) error {
 	var group unikornv1.Group
 
 	if err := c.client.Get(ctx, client.ObjectKey{Namespace: organization.Namespace, Name: groupID}, &group); err != nil {
 		if kerrors.IsNotFound(err) {
-			return errors.OAuth2InvalidRequest(fmt.Sprintf("group %s does not exist in this organization", groupID)).WithError(err)
+			return invalidDefaultGroup(fmt.Errorf("%w: group %s: %w", ErrGroupNotFound, groupID, err))
 		}
 
 		return fmt.Errorf("%w: failed to get default group", err)
@@ -191,14 +205,18 @@ func (c *Client) validateDefaultGroup(ctx context.Context, organization *organiz
 	for i, roleID := range group.Spec.RoleIDs {
 		if err := c.client.Get(ctx, client.ObjectKey{Namespace: c.namespace, Name: roleID}, &roles[i]); err != nil {
 			if kerrors.IsNotFound(err) {
-				return errors.OAuth2InvalidRequest(fmt.Sprintf("default group role %s does not resolve, so the authority it confers cannot be checked", roleID)).WithError(err)
+				return invalidDefaultGroup(fmt.Errorf("%w: role %s: %w", ErrRoleUnresolved, roleID, err))
 			}
 
 			return fmt.Errorf("%w: failed to get default group role", err)
 		}
 	}
 
-	return ValidateDefaultGroupRoles(roles)
+	if err := ValidateDefaultGroupRoles(roles); err != nil {
+		return invalidDefaultGroup(err)
+	}
+
+	return nil
 }
 
 func (c *Client) organization(ctx context.Context, organizationID ids.OrganizationID) (*organizations.Meta, error) {

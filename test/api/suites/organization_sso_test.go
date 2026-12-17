@@ -265,7 +265,7 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				// route gives the guard refusal.  A missing guard never
 				// gives it, so the retry cannot hide a regression.
 				Eventually(func(g Gomega) {
-					expectSSORoutesForbidden(g, userClient, Equal("the SSO API admits only the organization service"))
+					expectSSORoutesForbidden(g, userClient, Equal("the SSO API admits only a system account whose role holds the SSO scope"))
 				}).WithTimeout(config.ACLCacheTimeout + 30*time.Second).WithPolling(time.Second).Should(Succeed())
 			})
 		})

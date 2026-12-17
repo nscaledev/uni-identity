@@ -261,7 +261,8 @@ systemAccounts:
 # regardless of organization or project scoping.  Organization permissions
 # are applied to the organization, regardless of project scoping etc.
 roles:
-  # A platform-admin can do anything anywhere.
+  # A platform-admin has broad global CRUD. It does not hold the SSO configuration
+  # (identity:organizations/sso), which no seeded role holds.
   platform-administrator:
     description: Platform administrator
     protected: true
@@ -422,7 +423,8 @@ roles:
   # An administrator can do anything within an organization, except configure
   # its upstream identity providers or its SSO configuration. Provider writes
   # would let an organization lock its own users out of login, so they stay
-  # with the platform operator. SSO writes pass only through org-service.
+  # with the platform operator. SSO writes pass only through a system account
+  # whose role holds the SSO scope and that impersonates a user.
   administrator:
     description: Organization administrator
     scopes:

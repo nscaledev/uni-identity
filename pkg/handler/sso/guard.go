@@ -22,16 +22,20 @@ import (
 
 	"github.com/unikorn-cloud/core/pkg/server/errors"
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
+	"github.com/unikorn-cloud/identity/pkg/openapi"
 	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
-// AllowCaller admits only the organization service.  A write needs a system
-// account call that impersonates a user (the X-Impersonate signal and a
-// principal actor); identity then builds the ACL as the intersection of the
-// user's grants and the service's global grants.  A read also admits a system
-// account call on its own authority.  Every other caller, a direct user or
-// service account included, gets 403.  Handlers call it after the scope check,
-// so a refused call still carries its primary decision, and before any lookup.
+// AllowCaller admits only a system account whose role holds the SSO scope.
+// The scope check, which runs first, enforces the role, and this guard
+// enforces the account class.  A write also needs the system account to
+// impersonate a user: the X-Impersonate signal and a principal of type user
+// with an actor.  Identity then builds the ACL as the intersection of the
+// user's grants and the global grants of the system account role.  A read
+// also admits a system account call on its own authority.  Every other
+// caller, a direct user or service account or an impersonated service account
+// included, gets 403.  Handlers call it after the scope check, so a refused
+// call still carries its primary decision, and before any lookup.
 func AllowCaller(ctx context.Context, write bool) error {
 	info, err := authorization.FromContext(ctx)
 	if err != nil {
@@ -39,23 +43,24 @@ func AllowCaller(ctx context.Context, write bool) error {
 	}
 
 	if !info.SystemAccount {
-		return errors.HTTPForbidden("the SSO API admits only the organization service")
+		return errors.HTTPForbidden("the SSO API admits only a system account whose role holds the SSO scope")
 	}
 
-	if !write || impersonated(ctx) {
+	if !write || impersonatedUser(ctx) {
 		return nil
 	}
 
-	return errors.HTTPForbidden("an SSO write must impersonate the requesting user")
+	return errors.HTTPForbidden("an SSO write must come from a system account that impersonates a user")
 }
 
-// impersonated reports a call that impersonates a principal with an actor.
-func impersonated(ctx context.Context) bool {
+// impersonatedUser reports a call that impersonates a user principal with an
+// actor.  An impersonated service-account principal is not a user.
+func impersonatedUser(ctx context.Context) bool {
 	if !principal.ImpersonateFromContext(ctx) {
 		return false
 	}
 
 	p, err := principal.FromContext(ctx)
 
-	return err == nil && p.Actor != ""
+	return err == nil && p.Type == openapi.User && p.Actor != ""
 }
