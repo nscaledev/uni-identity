@@ -1163,7 +1163,8 @@ func TestSSOVersion(t *testing.T) {
 		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-2", 1, ssoLabels()))...)
 
 		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/1"`, nil)
-		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		require.Equal(t, sso.ChangedDescription, out.ErrorDescription)
 
 		record, err := ssoStored(t, store)
 		require.NoError(t, err)
@@ -1257,7 +1258,8 @@ func TestSSOUpdateOrder(t *testing.T) {
 		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
 
 		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/2"`, ssoTrial(""))
-		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		require.Equal(t, sso.ChangedDescription, out.ErrorDescription)
 		ssoRequireConnection(t, store, "con_1")
 	})
 }
