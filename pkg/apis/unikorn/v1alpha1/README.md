@@ -15,6 +15,7 @@ stored behind the current identity API:
 - `Role`
 - `User`
 - `OrganizationUser`
+- `OrganizationSSO`
 - `ServiceAccount`
 - `OAuth2Provider`
 - `OAuth2Client`
@@ -189,6 +190,19 @@ for operations such as:
 - "give me all instances on a network"
 
 A missing contextual label is therefore not just untidy metadata. It breaks the query model.
+
+## `OrganizationSSO`
+
+`OrganizationSSO` holds the SSO configuration of an organization. It lives in the
+organization namespace, like `OrganizationUser`. Its name is a UUIDv5 of the organization ID,
+so an organization has at most one. No controller in this repository reconciles it. Its
+status is empty and it implements no status condition helpers, so its provisioning status
+reads as `provisioned`. Deleting the organization deletes its namespace and the record with
+it.
+
+Its spec fields and its state enum (`none`, `trial`, `enabled`, `enforced`) are a contract
+with uni-auth0, which reads the CRD directly. The provider Pact verification does not cover
+that path. Change the fields only by expand, migrate and contract.
 
 ## Caveats
 

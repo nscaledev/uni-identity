@@ -172,16 +172,41 @@ administrator grants to groups.
 
 | Role | organization block | project block |
 | --- | --- | --- |
-| `administrator` | full CRUD across identity, region, storage, Kubernetes and compute, except read-only `identity:oauth2providers` | — |
+| `administrator` | full CRUD across identity, region, storage, Kubernetes and compute, except read-only `identity:oauth2providers` and no `identity:organizations/sso` | — |
 | `auditor` | read-only across all of the above | — |
 | `user` | org-wide reads, plus `region:images` create/delete | CRUD on workloads: networks, load balancers, security groups, volumes, file storage, object storage, SSH CAs, clusters, instances |
 | `project-administrator` | org-wide reads (`region:images` read only) | the `user` workload block, plus `identity:projects` update |
 | `reader` | org-wide reads (`region:images` read only) | read-only on those same workloads |
 
-Upstream provider configuration is the one organization resource no organization role may
-write. `administrator` and `auditor` both hold `identity:oauth2providers: [read]`; writes
-belong to `platform-administrator` at global scope, so an organization cannot delete its
-own provider and lock its users out of login.
+Two organization resources are outside every organization role's write authority.
+Upstream provider configuration: `administrator` and `auditor` both hold
+`identity:oauth2providers: [read]`. Writes belong to `platform-administrator` at global
+scope, so an organization cannot delete its own provider and lock its users out of login.
+SSO configuration: no organization role holds `identity:organizations/sso` at all (see
+below).
+
+### Scope held by no seeded role
+
+`identity:organizations/sso` (`read`, `create`, `update`, `delete`) guards the SSO
+configuration of an organization ([handler/sso](../handler/sso/README.md)). No seeded role
+holds it, `platform-administrator` and `platform-reader` included. Scope matching is exact,
+so `identity:organizations` never covers it.
+
+- org-service holds it through the Role CR that the org-service chart renders for its system
+  account.
+- An operator grants it to humans with a Role CR in the identity namespace. The role lists
+  `create`, `read`, `update` and `delete` on the scope in its `organization` block, because
+  group membership never confers the global block.
+- The operator binds that role through a UNI group in the organization. The groups API adds
+  a role or a member only for a caller that holds every permission of the role. No seeded
+  role holds this scope. So an operator with only seeded roles cannot make the first binding.
+- The operator writes the Group CR directly in the organization namespace. The CR lists the
+  role in `roleIDs` and each member in `subjects`. RBAC reads membership only from
+  `subjects`: a member that is only in `userIDs` gets no grant.
+- Before the operator deletes that Role CR, the operator removes it from every group, as for
+  any external role.
+- A human grant takes effect only inside an impersonated org-service call: the SSO handlers
+  refuse every direct user call.
 
 `administrator` and `auditor` hold all their authority at organization scope. `user`,
 `reader` and `project-administrator` keep a thin organization-wide read baseline. They place

@@ -40,11 +40,12 @@ allowed preconditions. One record per request, whatever the outcome, is what an 
   still says what was attempted, with no scope, because none was checked.
 - **Checked**: the request's own check ran, allowed or refused.
 
-The first statement of what the request is, a declaration or its own check, names the target.
-Later checks of it, such as the same check run again on a conflict retry, add only the scope and
-the outcome, and fill fields the declaration left empty: a create's check names no object, and must
-not erase one that was declared. A later check naming a different endpoint or action does not
-relabel the request; it is reported through `Defects()`, because the handler declared one thing and
+The first statement of what the request is, a declaration or its own check, names the target. Later
+checks of it add only the scope and the outcome. A conflict retry that runs the same check again is
+such a later check. A later check also fills fields that the declaration left empty. A create's
+check names no object unless the resource has a deterministic name, and it must not erase an object
+that was declared. A later check that names a different endpoint or action does not relabel the
+request. The recorder reports it through `Defects()`, because the handler declared one thing and
 checked another.
 
 A handler that fetches before it can check, because the scope lives on the object, declares first.

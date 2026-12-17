@@ -93,9 +93,10 @@ type Target struct {
 	// resolve an identifier to know what was touched, and can still tell after
 	// the resource is gone.  Empty where the caller does not hold it.
 	ObjectName string
-	// ObjectID identifies the resource acted on.  It is the zero value for a
-	// create, where the resource does not exist at the point it is authorized,
-	// and for operations that address no single resource.
+	// ObjectID identifies the resource acted on.  It is the zero value for
+	// operations that address no single resource, and for a create, where the
+	// resource does not exist at the point it is authorized.  A create of a
+	// resource with a deterministic name, such as OrganizationSSO, names it.
 	//
 	// A bare UUID rather than one of the typed ids, because a resource here may
 	// belong to any service and this package cannot name their identifier types.

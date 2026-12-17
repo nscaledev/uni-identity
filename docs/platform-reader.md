@@ -117,6 +117,15 @@ decision whenever `platform-administrator`'s global read-bearing scope set chang
 a downstream service adding a new credential-returning GET route under a scope that is already
 included here; that route-level semantics is owned by the downstream service. See Follow-ups.
 
+## Scopes outside the audit record
+
+These scopes are on neither `platform-administrator` nor `platform-reader`, so the audit
+record above does not classify them.
+
+| Scope | Reason |
+| --- | --- |
+| `identity:organizations/sso` | No seeded role holds it. org-service holds it through its own chart role. An operator grants it to humans through a Role CR. Every call passes only through org-service, and a write also needs impersonation. |
+
 ## Revocation
 
 IdP offboarding is the only **per-principal** revocation lever for a subject granted

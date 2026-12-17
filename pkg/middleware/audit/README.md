@@ -150,8 +150,9 @@ A missing entry in an audit log is not a gap, it is evidence that something did 
 from the request's shape produced both missing and wrong entries, which is why it is gone.
 
 The decision supplies the scope, the resource type, the resource identifier and the action. One
-exception remains: a create is authorised before the resource exists, so its identifier is still
-read from the response body.
+exception remains. A create is authorised before the resource exists, so the identifier of a
+resource with a random name is still read from the response body. For a resource with a
+deterministic name, as `OrganizationSSO` has, the decision names it.
 
 Every authenticated mutation produces exactly one record, whatever the outcome, and the status
 says whether it happened. The record is built from the request decision, the one decision that
@@ -247,10 +248,12 @@ request the validator rejects is still not recorded.
 - Audit logging depends on trusted authorization context already being present.
 - The package is focused on mutating operations rather than routine reads.
 - A resource is identified from the authorization decision, not from the route. The decision names
-  the resource type, the object and the action; the response body supplies an identifier only for a
-  create, which is the one fact a decision cannot carry because the resource does not exist when it
-  is authorised. An earlier version read the route instead, which recorded nothing for a path not
-  ending in an identifier and named a sub-resource rather than the thing being changed.
+  the resource type, the object and the action. The response body supplies an identifier only for a
+  create whose decision names no object. A create of a resource with a random name names no object,
+  because the resource does not exist when it is authorised. A create of a resource with a
+  deterministic name, as `OrganizationSSO`, names it in the decision. An earlier version read the
+  route instead. It recorded nothing for a path not ending in an identifier, and it named a
+  sub-resource rather than the thing being changed.
 - An authenticated mutation MUST produce exactly one record, whether or not anything was checked or
   allowed. A denial is the event an auditor most wants, and a retried check is still one request.
 - Reads get no recorder, so a list filtering out what the caller may not see costs nothing.

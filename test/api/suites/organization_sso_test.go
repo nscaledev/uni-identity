@@ -1,0 +1,241 @@
+//go:build integration
+// +build integration
+
+/*
+Copyright 2026 Nscale.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+//nolint:revive,testpackage // dot imports and package naming standard for Ginkgo
+package suites
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
+
+	coreconstants "github.com/unikorn-cloud/core/pkg/constants"
+	coreopenapi "github.com/unikorn-cloud/core/pkg/openapi"
+	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
+	"github.com/unikorn-cloud/identity/pkg/handler/sso"
+	"github.com/unikorn-cloud/identity/pkg/ids"
+	identityopenapi "github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/test/api"
+
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	kubeclient "sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const ssoScope = "identity:organizations/sso"
+
+// expectSSORoutesForbidden calls every SSO route as the given client and
+// expects the typed forbidden response from each.  The description matcher
+// tells which check refused the call: the scope check or the caller guard.
+func expectSSORoutesForbidden(g Gomega, caller *api.APIClient, description types.GomegaMatcher) {
+	GinkgoHelper()
+
+	payload := api.NewOrganizationSSOPayload().Build()
+
+	get, err := caller.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(get.StatusCode()).To(Equal(http.StatusForbidden), "a direct GET must be refused")
+	g.Expect(get.JSON403).NotTo(BeNil())
+	g.Expect(get.JSON403.Error).To(Equal(coreopenapi.Forbidden))
+	g.Expect(get.JSON403.ErrorDescription).To(description)
+
+	create, err := caller.CreateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(create.StatusCode()).To(Equal(http.StatusForbidden), "a direct POST must be refused")
+	g.Expect(create.JSON403).NotTo(BeNil())
+	g.Expect(create.JSON403.Error).To(Equal(coreopenapi.Forbidden))
+	g.Expect(create.JSON403.ErrorDescription).To(description)
+
+	update, err := caller.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(update.StatusCode()).To(Equal(http.StatusForbidden), "a direct PUT must be refused")
+	g.Expect(update.JSON403).NotTo(BeNil())
+	g.Expect(update.JSON403.Error).To(Equal(coreopenapi.Forbidden))
+	g.Expect(update.JSON403.ErrorDescription).To(description)
+
+	remove, err := caller.DeleteOrganizationSSOWithResponse(ctx, config.OrgID)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(remove.StatusCode()).To(Equal(http.StatusForbidden), "a direct DELETE must be refused")
+	g.Expect(remove.JSON403).NotTo(BeNil())
+	g.Expect(remove.JSON403.Error).To(Equal(coreopenapi.Forbidden))
+	g.Expect(remove.JSON403.ErrorDescription).To(description)
+}
+
+// aclGrantsSSO reports whether an ACL grants every SSO operation in the test
+// organization.
+func aclGrantsSSO(acl *identityopenapi.Acl) bool {
+	if acl == nil || acl.Organizations == nil {
+		return false
+	}
+
+	for _, organization := range *acl.Organizations {
+		if organization.Id != config.OrgID || organization.Endpoints == nil {
+			continue
+		}
+
+		for _, endpoint := range *organization.Endpoints {
+			if endpoint.Name == ssoScope && grantsEveryOperation(endpoint.Operations) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// grantsEveryOperation reports whether an ACL endpoint grants create, read,
+// update and delete.
+func grantsEveryOperation(operations identityopenapi.AclOperations) bool {
+	for _, operation := range []identityopenapi.AclOperation{identityopenapi.Create, identityopenapi.Read, identityopenapi.Update, identityopenapi.Delete} {
+		if !slices.Contains(operations, operation) {
+			return false
+		}
+	}
+
+	return true
+}
+
+var _ = Describe("Organization SSO configuration", func() {
+	Context("When a user calls the SSO routes directly", func() {
+		var (
+			kube         kubeclient.Client
+			orgNamespace string
+		)
+
+		BeforeEach(func() {
+			var err error
+
+			kube, err = api.NewKubernetesClient()
+			if errors.Is(err, api.ErrNoKubeconfig) {
+				// The administrator spec needs no cluster, so it also runs
+				// where KUBECONFIG is empty (the nightly staging run).
+				// The scoped-user spec skips on a nil client.
+				kube = nil
+
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+
+			_, orgNamespace, err = api.OrganizationNamespaces(ctx, kube, config.OrgID)
+			Expect(err).NotTo(HaveOccurred())
+
+			organizationID, err := ids.ParseOrganizationID(config.OrgID)
+			Expect(err).NotTo(HaveOccurred())
+
+			// A refusal creates nothing.  Should a regression create a record,
+			// remove it so it cannot leak into later specs.
+			DeferCleanup(func() error {
+				record := &unikornv1.OrganizationSSO{ObjectMeta: metav1.ObjectMeta{Namespace: orgNamespace, Name: sso.Name(organizationID)}}
+				if err := kube.Delete(ctx, record); err != nil && !kerrors.IsNotFound(err) {
+					return err
+				}
+
+				return nil
+			})
+		})
+
+		Describe("Given the organization administrator, who holds no SSO scope", func() {
+			It("should refuse every SSO route with 403 from the scope check", func() {
+				expectSSORoutesForbidden(Default, adminClient, ContainSubstring("on endpoint '"+ssoScope+"'"))
+			})
+		})
+
+		Describe("Given a user whose group binds a role that holds the SSO scope", func() {
+			BeforeEach(func() {
+				if kube == nil {
+					Skip("no kubeconfig: this spec installs a role and a group")
+				}
+
+				if userClient == nil || config.UserID == "" {
+					Skip("USER_AUTH_TOKEN and TEST_USER_ID are required for a user in a scoped group")
+				}
+
+				identityNamespace, _, err := api.OrganizationNamespaces(ctx, kube, config.OrgID)
+				Expect(err).NotTo(HaveOccurred())
+
+				roleID := uuid.NewString()
+
+				role := &unikornv1.Role{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      roleID,
+						Namespace: identityNamespace,
+						Labels:    map[string]string{coreconstants.NameLabel: "sso-fixture-" + roleID[:8]},
+					},
+					Spec: unikornv1.RoleSpec{
+						Scopes: unikornv1.RoleScopes{
+							Organization: []unikornv1.RoleScope{{
+								Name:       ssoScope,
+								Operations: []unikornv1.Operation{unikornv1.Create, unikornv1.Read, unikornv1.Update, unikornv1.Delete},
+							}},
+						},
+					},
+				}
+
+				cleanupRole, err := api.InstallFixture(ctx, kube, role)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(cleanupRole)
+
+				groupID := uuid.NewString()
+
+				group := &unikornv1.Group{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      groupID,
+						Namespace: orgNamespace,
+						Labels: map[string]string{
+							coreconstants.NameLabel:         "sso-group-" + groupID[:8],
+							coreconstants.OrganizationLabel: config.OrgID,
+						},
+					},
+					Spec: unikornv1.GroupSpec{RoleIDs: []string{roleID}},
+				}
+
+				cleanupGroup, err := api.InstallFixture(ctx, kube, group)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(cleanupGroup)
+
+				seedGroupMember(kube, orgNamespace, groupID, config.UserID)
+
+				// Wait until the user's own ACL carries the scope, so a 403
+				// below comes from the caller guard and not from a stale ACL.
+				Eventually(func(g Gomega) {
+					acl, err := userClient.GetOrganizationACL(ctx, config.OrgID)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(aclGrantsSSO(acl)).To(BeTrue(), "the user's ACL does not carry the SSO scope yet")
+				}).WithTimeout(config.ACLCacheTimeout + 30*time.Second).WithPolling(time.Second).Should(Succeed())
+			})
+
+			It("should refuse every SSO route with 403 from the caller guard", func() {
+				// Each replica caches ACLs, so a replica can still refuse
+				// on a stale ACL after the check above.  Retry until every
+				// route gives the guard refusal.  A missing guard never
+				// gives it, so the retry cannot hide a regression.
+				Eventually(func(g Gomega) {
+					expectSSORoutesForbidden(g, userClient, Equal("the SSO API admits only the organization service"))
+				}).WithTimeout(config.ACLCacheTimeout + 30*time.Second).WithPolling(time.Second).Should(Succeed())
+			})
+		})
+	})
+})

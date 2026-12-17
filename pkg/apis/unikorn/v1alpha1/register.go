@@ -57,6 +57,7 @@ func init() {
 	SchemeBuilder.Register(&SigningKey{}, &SigningKeyList{})
 	SchemeBuilder.Register(&User{}, &UserList{})
 	SchemeBuilder.Register(&OrganizationUser{}, &OrganizationUserList{})
+	SchemeBuilder.Register(&OrganizationSSO{}, &OrganizationSSOList{})
 	SchemeBuilder.Register(&ServiceAccount{}, &ServiceAccountList{})
 	SchemeBuilder.Register(&QuotaMetadata{}, &QuotaMetadataList{})
 	SchemeBuilder.Register(&Quota{}, &QuotaList{})

@@ -55,6 +55,17 @@ rules:
   - patch
   - create
   - delete
+# The SSO handlers get, create, patch and delete one record per organization
+# through the live client, and never list or watch it.
+- apiGroups:
+  - identity.unikorn-cloud.org
+  resources:
+  - organizationssos
+  verbs:
+  - get
+  - create
+  - patch
+  - delete
 - apiGroups:
   - ""
   resources:

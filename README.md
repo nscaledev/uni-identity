@@ -80,6 +80,14 @@ Like users, these can exist in `active` or `suspended` states allowing an organi
 Like users a login attempt without any corresponding organization user will be denied.
 The exception to this rule is a platform administrator.
 
+### Organization SSO
+
+An organization SSO record holds the SSO configuration of an organization. It holds the state
+(`none`, `trial`, `enabled` or `enforced`), the Auth0 connection, the default group of SSO
+joiners and the verified domains.
+An organization has at most one.
+Only the organization service writes it, on behalf of the requesting user.
+
 ### Roles
 
 Roles grant fine grain permissions to users that permit individual operations (create, read, update, delete) to individual API endpoints.
@@ -203,6 +211,8 @@ part of resource placement and lifecycle coordination.
 This allowed projects and resources within them to accept any name the end user wished to use.
 Now we use random UUIDs to name resources and allow the actual human readable names to be mutable
 via a label.
+A kind with at most one object per key (`User`, `OrganizationUser`, `OrganizationSSO`) gets a
+deterministic UUIDv5 name instead.
 
 ![Resource](./docs/images/namespaces.png)
 
