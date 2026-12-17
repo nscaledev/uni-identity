@@ -23,6 +23,11 @@ uses leader election so only one replica manages key rotation state at a time. T
 reconciles the keys as soon as it is elected, then once per `--jose-tls-rotation-period`, so a
 fresh install can sign tokens without waiting a full period.
 
+A replica that loses the Lease (for example, when a slow API server stops it renewing within
+`--jose-lease-renew-deadline`) stands for election again, so after every replica has lost the
+Lease one of them takes it back without a restart. Until a replica holds it, tokens are still
+signed and verified with the stored keys, but a reissued key is not rotated in.
+
 The package then projects that live key into the `SigningKey` resource as a rolling compatibility
 window:
 
