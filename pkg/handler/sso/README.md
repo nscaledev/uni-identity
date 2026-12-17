@@ -50,7 +50,8 @@ for 409 when a write conflicts with a newer state than the client read.
 
 After the tag check, the PUT patch carries an optimistic lock. The DELETE
 carries the UID and the resource version of its read as preconditions. So a
-change between the read and the write of one request also gets 409.
+change between the read and the write of one request also gets 409. A delete
+in that window gets 404.
 
 ## What Is Specific Here
 

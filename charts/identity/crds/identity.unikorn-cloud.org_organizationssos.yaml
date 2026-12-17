@@ -29,7 +29,7 @@ spec:
           organization ID.  Only identity writes it, through its API.  uni-auth0 is
           the intended reader, and will read it directly from the Kubernetes API.
           This is an intended exception to the platform rule that a service never
-          reads the CRDs of another service, and it covers only this kind: uni-auth0
+          reads the CRDs of another service, and it covers only this kind.  uni-auth0
           already reads User, Organization and OrganizationUser in the same way.  The
           spec is a contract with uni-auth0.
         properties:
