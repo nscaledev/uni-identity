@@ -135,3 +135,21 @@ func TestOrganizationSSOStateEnum(t *testing.T) {
 	require.Equal(t, "enabled", string(unikornv1.OrganizationSSOStateEnabled))
 	require.Equal(t, "enforced", string(unikornv1.OrganizationSSOStateEnforced))
 }
+
+// TestOrganizationSSOConnectionIDRule checks that the CRD carries the rule
+// that refuses a state other than none without a connection ID, with the same
+// condition as the API.
+func TestOrganizationSSOConnectionIDRule(t *testing.T) {
+	t.Parallel()
+
+	spec := loadOrganizationSSOSpecSchema(t)
+
+	rules := []any{
+		map[string]any{
+			"rule":    "self.state == 'none' || (has(self.connectionID) && size(self.connectionID) > 0)",
+			"message": "connectionID is required when the state is trial, enabled or enforced",
+		},
+	}
+
+	require.Equal(t, rules, spec["x-kubernetes-validations"])
+}

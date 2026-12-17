@@ -88,6 +88,11 @@ spec:
             required:
             - state
             type: object
+            x-kubernetes-validations:
+            - message: connectionID is required when the state is trial, enabled or
+                enforced
+              rule: self.state == 'none' || (has(self.connectionID) && size(self.connectionID)
+                > 0)
           status:
             type: object
         required:

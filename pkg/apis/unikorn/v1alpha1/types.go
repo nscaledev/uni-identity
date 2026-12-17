@@ -450,6 +450,7 @@ type OrganizationSSO struct {
 	Status            OrganizationSSOStatus `json:"status,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="self.state == 'none' || (has(self.connectionID) && size(self.connectionID) > 0)",message="connectionID is required when the state is trial, enabled or enforced"
 type OrganizationSSOSpec struct {
 	// Tags are arbitrary user data.
 	Tags unikornv1core.TagList `json:"tags,omitempty"`
