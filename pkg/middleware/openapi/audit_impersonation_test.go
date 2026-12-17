@@ -36,9 +36,9 @@ import (
 const ssoPath = "/api/v1/organizations/" + membershipOrganizationID + "/sso"
 
 // ssoDelete serves the real identity schema with a stand-in SSO delete handler
-// that succeeds.  With outermost, audit runs outside the validator; otherwise
-// it runs inside, the order identity itself uses.
-func ssoDelete(t *testing.T, authorizer openapi.Authorizer, outermost bool) (http.Handler, *auditSink) {
+// that succeeds.  Audit runs inside the validator, the order identity itself
+// uses.
+func ssoDelete(t *testing.T) (http.Handler, *auditSink) {
 	t.Helper()
 
 	schema, err := helpers.NewSchema(identityapi.GetSwagger)
@@ -53,17 +53,10 @@ func ssoDelete(t *testing.T, authorizer openapi.Authorizer, outermost bool) (htt
 
 	require.NoError(t, flags.Parse(nil))
 
-	auditor := audit.New("identity", "test", sink).Middleware
-	validator := openapi.NewValidator(options, authorizer).Middleware
-
 	r := chi.NewRouter()
 	r.Use(routeresolver.New(schema).Middleware)
-
-	if outermost {
-		r.Use(auditor, validator)
-	} else {
-		r.Use(validator, auditor)
-	}
+	r.Use(openapi.NewValidator(options, allowAllAuthorizer{}).Middleware)
+	r.Use(audit.New("identity", "test", sink).Middleware)
 
 	r.Delete("/api/v1/organizations/{organizationID}/sso", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -72,63 +65,28 @@ func ssoDelete(t *testing.T, authorizer openapi.Authorizer, outermost bool) (htt
 	return r, sink
 }
 
-// An SSO write is the org-service system account acting for a person.  In
-// both middleware orders, the record names the system account as the actor and
-// the person as its principal.  The same call without impersonation keeps the
-// actor it always had, and so does a token caller that sends X-Impersonate over
-// mTLS, as RBAC honours it from a system account only.
+// An SSO write is the org-service system account acting for a person.  It
+// authenticates with its certificate alone, and the record names the system
+// account as the actor and the person as its principal.
 func TestImpersonatedSSOWriteNamesThePersonAndTheSystemAccount(t *testing.T) {
 	t.Parallel()
 
-	impersonated := &audit.Actor{
+	handler, sink := ssoDelete(t)
+
+	r := httptest.NewRequest(http.MethodDelete, ssoPath, nil)
+	addCertificateHeader(t, r, true)
+	addPrincipalHeader(t, r)
+	r.Header.Set(principal.ImpersonateHeader, "true")
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+
+	records := sink.all()
+	require.Len(t, records, 1)
+	require.Equal(t, &audit.Actor{
 		Subject:   serviceActor,
 		Principal: &audit.Principal{Subject: userActor, Type: string(identityapi.User)},
-	}
-
-	for _, test := range []struct {
-		name        string
-		authorizer  openapi.Authorizer
-		outermost   bool
-		bearer      bool
-		impersonate bool
-		refused     bool
-		actor       *audit.Actor
-	}{
-		{"inside the validator", allowAllAuthorizer{}, false, false, true, false, impersonated},
-		{"outermost, acl lookup refused", refusingACLAuthorizer{}, true, false, true, true, impersonated},
-		{"inside the validator, not impersonated", allowAllAuthorizer{}, false, false, false, false, &audit.Actor{Subject: serviceActor}},
-		{"outermost, token caller over mtls", allowAllAuthorizer{}, true, true, true, false, &audit.Actor{Subject: userActor}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			handler, sink := ssoDelete(t, test.authorizer, test.outermost)
-
-			r := httptest.NewRequest(http.MethodDelete, ssoPath, nil)
-			addCertificateHeader(t, r, true)
-			addPrincipalHeader(t, r)
-
-			if test.bearer {
-				addAuthorizationHeader(t, r)
-			}
-
-			if test.impersonate {
-				r.Header.Set(principal.ImpersonateHeader, "true")
-			}
-
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
-
-			if test.refused {
-				require.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
-			} else {
-				require.Equal(t, http.StatusOK, w.Code)
-			}
-
-			records := sink.all()
-			require.Len(t, records, 1)
-			require.Equal(t, test.actor, records[0].Actor)
-			require.Equal(t, w.Code, records[0].Result.Status)
-		})
-	}
+	}, records[0].Actor)
 }

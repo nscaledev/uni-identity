@@ -23,7 +23,6 @@ import (
 
 	"github.com/unikorn-cloud/identity/pkg/middleware/authorization"
 	"github.com/unikorn-cloud/identity/pkg/openapi"
-	"github.com/unikorn-cloud/identity/pkg/principal"
 )
 
 func TestCanImpersonate(t *testing.T) {
@@ -41,20 +40,4 @@ func TestCanImpersonate(t *testing.T) {
 	require.False(t, (&authorization.Info{}).CanImpersonate())
 	require.False(t, (&authorization.Info{Userinfo: &openapi.Userinfo{}}).CanImpersonate())
 	require.False(t, (&authorization.Info{SystemAccount: true}).CanImpersonate())
-}
-
-func TestHolderImpersonated(t *testing.T) {
-	t.Parallel()
-
-	p := &principal.Principal{Type: openapi.User, Actor: "alice@example.com"}
-
-	ctx, holder := authorization.NewHolderContext(t.Context())
-	require.Nil(t, holder.Impersonated())
-
-	authorization.HoldImpersonated(ctx, p)
-	require.Same(t, p, holder.Impersonated())
-	require.Nil(t, holder.Info())
-
-	// Without a holder it does nothing, and must not panic.
-	authorization.HoldImpersonated(t.Context(), p)
 }

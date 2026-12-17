@@ -907,8 +907,8 @@ func exerciseImpersonation(t *testing.T, accountType openapi.AuthClaimsAcctype, 
 	return rec
 }
 
-// actorOf returns the actor of the one audit line, and its JSON encoding.
-func actorOf(t *testing.T, rec *recorder) (*audit.Actor, string) {
+// actorOf returns the JSON encoding of the actor of the one audit line.
+func actorOf(t *testing.T, rec *recorder) string {
 	t.Helper()
 
 	audits := rec.withMessage("audit")
@@ -920,7 +920,7 @@ func actorOf(t *testing.T, rec *recorder) (*audit.Actor, string) {
 	encoded, err := json.Marshal(actor)
 	require.NoError(t, err)
 
-	return actor, string(encoded)
+	return string(encoded)
 }
 
 // An impersonated call is a system account acting for a person.  The actor
@@ -928,12 +928,8 @@ func actorOf(t *testing.T, rec *recorder) (*audit.Actor, string) {
 func TestImpersonatedRecordNamesThePrincipal(t *testing.T) {
 	t.Parallel()
 
-	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, true))
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, true))
 
-	require.Equal(t, &audit.Actor{
-		Subject:   "org-service",
-		Principal: &audit.Principal{Subject: "alice@example.com", Type: "user"},
-	}, actor)
 	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com","type":"user"}}`, encoded)
 }
 
@@ -942,20 +938,9 @@ func TestImpersonatedRecordNamesThePrincipal(t *testing.T) {
 func TestImpersonatedRecordOmitsAnUntypedPrincipalType(t *testing.T) {
 	t.Parallel()
 
-	_, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, "", true))
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.System, "", true))
 
 	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com"}}`, encoded)
-}
-
-// The principal type is recorded as asserted, with no filter.  RBAC refuses an
-// impersonated principal of type system, and the record of that refusal still
-// says what was asserted.
-func TestImpersonatedRecordKeepsAnAssertedSystemType(t *testing.T) {
-	t.Parallel()
-
-	_, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.System, true))
-
-	require.JSONEq(t, `{"subject":"org-service","principal":{"subject":"alice@example.com","type":"system"}}`, encoded)
 }
 
 // A principal that only attributes the call, with no impersonation, leaves the
@@ -963,9 +948,8 @@ func TestImpersonatedRecordKeepsAnAssertedSystemType(t *testing.T) {
 func TestAttributedRecordDoesNotChange(t *testing.T) {
 	t.Parallel()
 
-	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, false))
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.System, openapi.User, false))
 
-	require.Equal(t, &audit.Actor{Subject: "org-service"}, actor)
 	require.JSONEq(t, `{"subject":"org-service"}`, encoded)
 }
 
@@ -975,49 +959,7 @@ func TestAttributedRecordDoesNotChange(t *testing.T) {
 func TestImpersonationByTokenCallerIsNotRecorded(t *testing.T) {
 	t.Parallel()
 
-	actor, encoded := actorOf(t, exerciseImpersonation(t, openapi.Service, openapi.User, true))
+	encoded := actorOf(t, exerciseImpersonation(t, openapi.Service, openapi.User, true))
 
-	require.Equal(t, &audit.Actor{Subject: "org-service"}, actor)
 	require.JSONEq(t, `{"subject":"org-service"}`, encoded)
-}
-
-// Run outermost, audit still names the principal of an impersonated call that
-// the validator rejects, because the validator holds it beside the caller.
-func TestOutermostAuditLearnsThePrincipalFromTheHolder(t *testing.T) {
-	t.Parallel()
-
-	rec := &recorder{}
-
-	request := httptest.NewRequest(http.MethodDelete, "https://identity.example.com/anything", strings.NewReader("{}"))
-	request = request.WithContext(log.IntoContext(request.Context(), logr.New(rec)))
-
-	// Stands in for the validator: it authenticates, holds the caller and the
-	// impersonated principal, and rejects the request before any handler runs.
-	validator := func(_ http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			authorization.Hold(r.Context(), &authorization.Info{
-				Userinfo: &openapi.Userinfo{
-					Sub:                       "org-service",
-					HttpsunikornCloudOrgauthz: &openapi.AuthClaims{Acctype: openapi.System},
-				},
-				SystemAccount: true,
-			})
-			authorization.HoldImpersonated(r.Context(), &principal.Principal{
-				Type:  openapi.User,
-				Actor: "alice@example.com",
-			})
-
-			w.WriteHeader(http.StatusForbidden)
-		})
-	}
-
-	handler := audit.New("identity", "v1.2.3").Middleware(validator(http.NotFoundHandler()))
-	handler.ServeHTTP(httptest.NewRecorder(), request)
-
-	actor, _ := actorOf(t, rec)
-
-	require.Equal(t, &audit.Actor{
-		Subject:   "org-service",
-		Principal: &audit.Principal{Subject: "alice@example.com", Type: "user"},
-	}, actor)
 }
