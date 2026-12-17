@@ -329,8 +329,9 @@ func (c *APIClient) CreateOrganizationSSOWithResponse(ctx context.Context, orgID
 
 // UpdateOrganizationSSOWithResponse updates an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
-// the body.
-func (c *APIClient) UpdateOrganizationSSOWithResponse(ctx context.Context, orgID string, payload identityopenapi.OrganizationSSOWrite) (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+// the body.  ifMatch is the entity tag of the read that the update is based
+// on.  An empty ifMatch sends no If-Match header.
+func (c *APIClient) UpdateOrganizationSSOWithResponse(ctx context.Context, orgID, ifMatch string, payload identityopenapi.OrganizationSSOWrite) (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
 	client, err := c.generated()
 	if err != nil {
 		return nil, err
@@ -341,7 +342,13 @@ func (c *APIClient) UpdateOrganizationSSOWithResponse(ctx context.Context, orgID
 		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
 	}
 
-	response, err := client.PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, payload)
+	var params *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoParams
+
+	if ifMatch != "" {
+		params = &identityopenapi.PutApiV1OrganizationsOrganizationIDSsoParams{IfMatch: ifMatch}
+	}
+
+	response, err := client.PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, params, payload)
 	if err != nil {
 		return nil, fmt.Errorf("updating organization sso: %w", err)
 	}
@@ -351,8 +358,9 @@ func (c *APIClient) UpdateOrganizationSSOWithResponse(ctx context.Context, orgID
 
 // DeleteOrganizationSSOWithResponse deletes an organization's SSO configuration
 // and returns the typed response, so tests can assert on the status code and
-// the body.
-func (c *APIClient) DeleteOrganizationSSOWithResponse(ctx context.Context, orgID string) (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
+// the body.  ifMatch is the entity tag of the read that the delete is based
+// on.  An empty ifMatch sends no If-Match header.
+func (c *APIClient) DeleteOrganizationSSOWithResponse(ctx context.Context, orgID, ifMatch string) (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
 	client, err := c.generated()
 	if err != nil {
 		return nil, err
@@ -363,7 +371,13 @@ func (c *APIClient) DeleteOrganizationSSOWithResponse(ctx context.Context, orgID
 		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
 	}
 
-	response, err := client.DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID)
+	var params *identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoParams
+
+	if ifMatch != "" {
+		params = &identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoParams{IfMatch: ifMatch}
+	}
+
+	response, err := client.DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID, params)
 	if err != nil {
 		return nil, fmt.Errorf("deleting organization sso: %w", err)
 	}

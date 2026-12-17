@@ -130,7 +130,7 @@ type ServerInterface interface {
 	PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDRotate(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter, serviceAccountID ServiceAccountIDParameter)
 
 	// (DELETE /api/v1/organizations/{organizationID}/sso)
-	DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
+	DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter, params DeleteApiV1OrganizationsOrganizationIDSsoParams)
 
 	// (GET /api/v1/organizations/{organizationID}/sso)
 	GetApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
@@ -139,7 +139,7 @@ type ServerInterface interface {
 	PostApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
 
 	// (PUT /api/v1/organizations/{organizationID}/sso)
-	PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
+	PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter, params PutApiV1OrganizationsOrganizationIDSsoParams)
 	// List users
 	// (GET /api/v1/organizations/{organizationID}/users)
 	GetApiV1OrganizationsOrganizationIDUsers(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
@@ -396,7 +396,7 @@ func (_ Unimplemented) PostApiV1OrganizationsOrganizationIDServiceaccountsServic
 }
 
 // (DELETE /api/v1/organizations/{organizationID}/sso)
-func (_ Unimplemented) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter) {
+func (_ Unimplemented) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter, params DeleteApiV1OrganizationsOrganizationIDSsoParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -411,7 +411,7 @@ func (_ Unimplemented) PostApiV1OrganizationsOrganizationIDSso(w http.ResponseWr
 }
 
 // (PUT /api/v1/organizations/{organizationID}/sso)
-func (_ Unimplemented) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter) {
+func (_ Unimplemented) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter, params PutApiV1OrganizationsOrganizationIDSsoParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1833,8 +1833,36 @@ func (siw *ServerInterfaceWrapper) DeleteApiV1OrganizationsOrganizationIDSso(w h
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteApiV1OrganizationsOrganizationIDSsoParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatchParameter
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
+		siw.Handler.DeleteApiV1OrganizationsOrganizationIDSso(w, r, organizationID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1926,8 +1954,36 @@ func (siw *ServerInterfaceWrapper) PutApiV1OrganizationsOrganizationIDSso(w http
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutApiV1OrganizationsOrganizationIDSsoParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatchParameter
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
+		siw.Handler.PutApiV1OrganizationsOrganizationIDSso(w, r, organizationID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

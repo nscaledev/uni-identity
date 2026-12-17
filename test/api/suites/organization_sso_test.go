@@ -52,6 +52,26 @@ const ssoScope = "identity:organizations/sso"
 // uses.  hack/ci/test-values.yaml maps it to a role that holds the SSO scope.
 const ssoServiceCN = "ci-sso-service"
 
+// ssoAnyTag passes the request validator, so a write reaches the scope check
+// and the caller guard, which refuse it before any record read.
+const ssoAnyTag = `"any"`
+
+// deleteSSORecordAtEnd registers the removal of the SSO record of the test
+// organization through the Kubernetes API.  Call it right after a create that
+// returned 201, so it removes only a record that the spec made.
+func deleteSSORecordAtEnd(kube kubeclient.Client, orgNamespace string) {
+	GinkgoHelper()
+
+	organizationID, err := ids.ParseOrganizationID(config.OrgID)
+	Expect(err).NotTo(HaveOccurred())
+
+	record := &unikornv1.OrganizationSSO{
+		ObjectMeta: metav1.ObjectMeta{Namespace: orgNamespace, Name: sso.Name(organizationID)},
+	}
+
+	DeferCleanup(func() error { return kubeclient.IgnoreNotFound(kube.Delete(ctx, record)) })
+}
+
 // callUntil repeats an SSO call while its status is one of transient, and
 // returns the first response with another status.  Each replica caches ACLs
 // and records, so a call can get a stale 403, 404 or 409 for a short time
@@ -95,14 +115,14 @@ func expectSSORoutesForbidden(g Gomega, caller *api.APIClient, description types
 	g.Expect(create.JSON403.Error).To(Equal(coreopenapi.Forbidden))
 	g.Expect(create.JSON403.ErrorDescription).To(description)
 
-	update, err := caller.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+	update, err := caller.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, ssoAnyTag, payload)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(update.StatusCode()).To(Equal(http.StatusForbidden), "a direct PUT must be refused")
 	g.Expect(update.JSON403).NotTo(BeNil())
 	g.Expect(update.JSON403.Error).To(Equal(coreopenapi.Forbidden))
 	g.Expect(update.JSON403.ErrorDescription).To(description)
 
-	remove, err := caller.DeleteOrganizationSSOWithResponse(ctx, config.OrgID)
+	remove, err := caller.DeleteOrganizationSSOWithResponse(ctx, config.OrgID, ssoAnyTag)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(remove.StatusCode()).To(Equal(http.StatusForbidden), "a direct DELETE must be refused")
 	g.Expect(remove.JSON403).NotTo(BeNil())
@@ -315,13 +335,7 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 
 				Expect(created.StatusCode()).To(Equal(http.StatusCreated), string(created.Body))
 
-				// Register the removal only for a record that this spec made: a
-				// 409 means that another party made the record first.
-				DeferCleanup(func() {
-					response, err := service.DeleteOrganizationSSOWithResponse(ctx, config.OrgID)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(response.StatusCode()).To(BeElementOf(http.StatusOK, http.StatusNotFound))
-				})
+				deleteSSORecordAtEnd(kube, orgNamespace)
 
 				Expect(created.JSON201).NotTo(BeNil())
 				Expect(created.JSON201.Metadata.Id).NotTo(BeEmpty())
@@ -337,12 +351,16 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				Expect(read.JSON200.Metadata.Id).To(Equal(created.JSON201.Metadata.Id))
 				Expect(read.JSON200.Spec.ConnectionId).To(HaveValue(Equal(*payload.Spec.ConnectionId)))
 
+				tag := read.HTTPResponse.Header.Get("ETag")
+				Expect(tag).NotTo(BeEmpty(), "a GET must give the entity tag")
+				Expect(tag).To(Equal(created.HTTPResponse.Header.Get("ETag")), "a GET must give the tag of the create")
+
 				connectionName := "Integration test connection"
 				update := payload
 				update.Spec.ConnectionName = &connectionName
 
 				updated := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
-					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, update)
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, tag, update)
 				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound, http.StatusConflict)
 
 				Expect(updated.StatusCode()).To(Equal(http.StatusOK), string(updated.Body))
@@ -352,7 +370,7 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				Expect(updated.JSON200.Spec.ConnectionName).To(HaveValue(Equal(connectionName)))
 
 				removed := callUntil(func() (*identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
-					return service.DeleteOrganizationSSOWithResponse(ctx, config.OrgID)
+					return service.DeleteOrganizationSSOWithResponse(ctx, config.OrgID, updated.HTTPResponse.Header.Get("ETag"))
 				}, func(r *identityopenapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
 
 				Expect(removed.StatusCode()).To(Equal(http.StatusOK), string(removed.Body))

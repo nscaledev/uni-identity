@@ -1078,20 +1078,31 @@ paths:
       one.  Only a system-account call passes these routes: the caller must be
       a system account whose role holds identity:organizations/sso.  The
       oauth2Authentication requirement names the shared scheme; a user or
-      service-account bearer token gets 403.  A write must also impersonate a
-      user.
+      service-account bearer token gets 403.  A PUT or DELETE with no If-Match
+      gets 400 first, because the request validator runs before the scope
+      check.  A write must also impersonate a user.
+
+      GET, POST and PUT give the entity tag of the record in the ETag header.
+      PUT and DELETE must send the tag of their read in If-Match.  A missing
+      If-Match gives 400, where RFC 6585 gives 428.  A tag that does not name
+      the stored record gives 409, where RFC 9110 gives 412, because a write
+      that conflicts with a newer state gives 409 on every route of the
+      platform.
     parameters:
     - $ref: '#/components/parameters/organizationIDParameter'
     get:
       x-hidden: true
       description: |-
-        Gets the SSO configuration of the organization.  404 means that SSO is
-        not configured for the organization.
+        Gets the SSO configuration of the organization, with its entity tag in
+        the ETag header.  404 when the organization does not exist, is not
+        provisioned or has no SSO configuration.
       security:
       - oauth2Authentication: []
       responses:
         '200':
           $ref: '#/components/responses/organizationSSOResponse'
+        '400':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/badRequestResponse'
         '401':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
         '403':
@@ -1103,8 +1114,11 @@ paths:
     post:
       x-hidden: true
       description: |-
-        Creates the SSO configuration of the organization.  409 when one exists
-        or when the organization is not provisioned.
+        Creates the SSO configuration of the organization, with its entity tag
+        in the ETag header.  404 when the organization does not exist.  409
+        when the organization is not provisioned or a configuration exists.
+        The request is checked before the create, so an invalid request gives
+        400 also when a configuration exists.
       security:
       - oauth2Authentication: []
       requestBody:
@@ -1128,10 +1142,17 @@ paths:
       x-hidden: true
       description: |-
         Replaces the SSO configuration of the organization.  A field absent from
-        the request is absent from the record.  409 when the record changed
-        between the read and the write of this request.
+        the request is absent from the record.  Labels that another writer set
+        stay.  A request that does not match the schema gets 400 first.  The
+        other checks run in this order: 404 when the organization does not
+        exist, is not provisioned or has no configuration, then 409 when
+        If-Match does not name the stored record, then 400 when the request
+        fails the semantic checks.  409 also when the record changes between
+        the read and the write of this request.
       security:
       - oauth2Authentication: []
+      parameters:
+      - $ref: '#/components/parameters/ifMatchParameter'
       requestBody:
         $ref: '#/components/requestBodies/organizationSSORequest'
       responses:
@@ -1152,18 +1173,27 @@ paths:
     delete:
       x-hidden: true
       description: |-
-        Deletes the SSO configuration of the organization, in every state.
+        Deletes the SSO configuration of the organization, in every state.  404
+        when the organization does not exist, is not provisioned or has no
+        configuration.  409 when If-Match does not name the stored record, also
+        when the record changes or is created again after the read.
       security:
       - oauth2Authentication: []
+      parameters:
+      - $ref: '#/components/parameters/ifMatchParameter'
       responses:
         '200':
           description: The SSO configuration is deleted.
+        '400':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/badRequestResponse'
         '401':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
         '403':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
         '404':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '409':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/conflictResponse'
         '500':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
   /api/v1/organizations/{organizationID}/projects/{projectID}/allocations:
@@ -1269,6 +1299,16 @@ paths:
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
 components:
   parameters:
+    ifMatchParameter:
+      name: If-Match
+      in: header
+      description: |-
+        The entity tag of the SSO record from the ETag header of the read that
+        this write is based on.  A weak prefix (W/) is ignored.  A tag that does
+        not name the stored record gives 409, and so does "*".
+      required: true
+      schema:
+        type: string
     organizationIDParameter:
       name: organizationID
       in: path
@@ -3262,6 +3302,16 @@ components:
               format: decimal
     organizationSSOResponse:
       description: The SSO configuration of an organization.
+      headers:
+        ETag:
+          description: |-
+            The entity tag of the SSO record: its UID and its generation.  A
+            change of the spec gives a new tag.  A change of labels or
+            annotations does not.  Send the tag in If-Match on a later PUT or
+            DELETE.
+          required: true
+          schema:
+            type: string
       content:
         application/json:
           schema:

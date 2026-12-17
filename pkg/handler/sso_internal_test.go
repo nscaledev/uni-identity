@@ -260,8 +260,16 @@ func ssoRequest(ctx context.Context, t *testing.T, method string, body *openapi.
 }
 
 // ssoCall runs one route as one caller and returns the response and the audit
-// recorder of that call.
+// recorder of that call.  A PUT or a DELETE sends the entity tag of the stored
+// record, as a caller that has just read it.
 func ssoCall(t *testing.T, h *Handler, caller ssoCaller, acl *openapi.Acl, method, organization string, body *openapi.OrganizationSSOWrite) (*httptest.ResponseRecorder, *authz.Recorder) {
+	t.Helper()
+
+	return ssoCallTag(t, h, caller, acl, method, organization, ssoFreshTag(t, h, organization), body)
+}
+
+// ssoCallTag is ssoCall with an explicit If-Match value for a PUT or a DELETE.
+func ssoCallTag(t *testing.T, h *Handler, caller ssoCaller, acl *openapi.Acl, method, organization, ifMatch string, body *openapi.OrganizationSSOWrite) (*httptest.ResponseRecorder, *authz.Recorder) {
 	t.Helper()
 
 	ctx, recorder := ssoContext(t, caller, acl)
@@ -274,14 +282,31 @@ func ssoCall(t *testing.T, h *Handler, caller ssoCaller, acl *openapi.Acl, metho
 	case http.MethodPost:
 		h.PostApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
 	case http.MethodPut:
-		h.PutApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
+		h.PutApiV1OrganizationsOrganizationIDSso(w, r, organizationID, openapi.PutApiV1OrganizationsOrganizationIDSsoParams{IfMatch: ifMatch})
 	case http.MethodDelete:
-		h.DeleteApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
+		h.DeleteApiV1OrganizationsOrganizationIDSso(w, r, organizationID, openapi.DeleteApiV1OrganizationsOrganizationIDSsoParams{IfMatch: ifMatch})
 	default:
 		t.Fatalf("unsupported method %s", method)
 	}
 
 	return w, recorder
+}
+
+// ssoFreshTag is the entity tag of the stored record of an organization, or an
+// empty string when it has none.
+func ssoFreshTag(t *testing.T, h *Handler, organization string) string {
+	t.Helper()
+
+	record := &unikornv1.OrganizationSSO{}
+
+	err := h.client.Get(t.Context(), client.ObjectKey{Namespace: ssoOrganizationNamespace, Name: sso.Name(ssoOrganizationID(t, organization))}, record)
+	if kerrors.IsNotFound(err) {
+		return ""
+	}
+
+	require.NoError(t, err)
+
+	return sso.ETag(record)
 }
 
 // ssoPostRaw sends a POST with a raw body as the organization service.
@@ -1026,7 +1051,7 @@ func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 	second.Spec.State = openapi.OrganizationSSOStateEnabled
 
 	w, r := ssoRequest(ctx, t, http.MethodPut, second)
-	h.PutApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization))
+	h.PutApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization), openapi.PutApiV1OrganizationsOrganizationIDSsoParams{IfMatch: ssoFreshTag(t, h, ssoOrganization)})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, "no-cache", w.Header().Get("Cache-Control"))
 
@@ -1157,7 +1182,7 @@ func TestSSODefaultGroupRefusalCause(t *testing.T) {
 			body := ssoTrial("con_1")
 			body.Spec.DefaultGroupId = ssoGroupID(t, test.group)
 
-			_, err := h.ssoClient().Create(ctx, ssoOrganizationID(t, ssoOrganization), body)
+			_, _, err := h.ssoClient().Create(ctx, ssoOrganizationID(t, ssoOrganization), body)
 			require.EqualError(t, err, sso.InvalidDefaultGroupDescription)
 			require.ErrorIs(t, err, test.cause)
 

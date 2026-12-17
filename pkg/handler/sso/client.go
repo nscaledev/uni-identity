@@ -19,7 +19,9 @@ package sso
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -35,7 +37,6 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/openapi"
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -85,6 +86,61 @@ func notProvisioned() error {
 		Error:            coreopenapi.Conflict,
 		ErrorDescription: "organization is not provisioned",
 	})
+}
+
+// ChangedDescription is the description of every 409 that a stale version
+// gives: If-Match does not name the stored record, or the record changed
+// between the read and the write of the request.
+const ChangedDescription = "the SSO record changed since it was read: read it again and send its ETag in If-Match"
+
+// changed refuses a write that is not based on the stored record.  The core
+// conflict error always says that the resource exists, so this error carries
+// its own description.
+func changed() *errors.Error {
+	return errors.FromOpenAPIError(http.StatusConflict, nil, &coreopenapi.Error{
+		Error:            coreopenapi.Conflict,
+		ErrorDescription: ChangedDescription,
+	})
+}
+
+// ETag is the entity tag of a record: its UID and its generation.  A change of
+// the spec moves the generation, and a delete and a new create give a new UID.
+// A change of labels or annotations moves neither.
+func ETag(record *unikornv1.OrganizationSSO) string {
+	return fmt.Sprintf(`"%s/%d"`, record.UID, record.Generation)
+}
+
+// requireTag refuses an If-Match value that does not name the stored record.
+// The compare is opaque after a weak prefix is removed.  A wildcard names no
+// read, so it gets the same refusal.
+func requireTag(current *unikornv1.OrganizationSSO, ifMatch string) error {
+	if strings.TrimPrefix(ifMatch, "W/") != ETag(current) {
+		return changed()
+	}
+
+	return nil
+}
+
+// read converts a record and gives its entity tag.
+func read(record *unikornv1.OrganizationSSO) (*openapi.OrganizationSSORead, string, error) {
+	out, err := convert(record)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return out, ETag(record), nil
+}
+
+// overlay returns a copy of base with every entry of top set over it.
+func overlay(base, top map[string]string) map[string]string {
+	out := maps.Clone(base)
+	if out == nil {
+		out = map[string]string{}
+	}
+
+	maps.Copy(out, top)
+
+	return out
 }
 
 func convert(in *unikornv1.OrganizationSSO) (*openapi.OrganizationSSORead, error) {
@@ -230,120 +286,137 @@ func (c *Client) get(ctx context.Context, organization *organizations.Meta) (*un
 	return result, nil
 }
 
-// Get returns the record.  It never returns a virtual empty record: 404 means
-// that SSO is not configured.
-func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*openapi.OrganizationSSORead, error) {
+// Get returns the record and its entity tag.  It never returns a virtual empty
+// record: 404 means that the organization does not exist, is not provisioned
+// or has no record.
+func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*openapi.OrganizationSSORead, string, error) {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	result, err := c.get(ctx, organization)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	return convert(result)
+	return read(result)
 }
 
-// Create creates the record.  A second create returns 409 and changes nothing.
-func (c *Client) Create(ctx context.Context, organizationID ids.OrganizationID, request *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, error) {
+// Create creates the record and returns it with its entity tag.  The checks run
+// in this order: the organization (404), its namespace (409), the request
+// (400), then the create, which gives 409 when the record exists.
+func (c *Client) Create(ctx context.Context, organizationID ids.OrganizationID, request *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, string, error) {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if organization.Namespace == "" {
-		return nil, notProvisioned()
+		return nil, "", notProvisioned()
 	}
 
 	if err := c.validate(ctx, organization, request); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	resource, err := generate(ctx, organization, request)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if err := c.client.Create(ctx, resource); err != nil {
 		// The core error handler turns every unmapped error into 500.
 		if kerrors.IsAlreadyExists(err) {
-			return nil, errors.HTTPConflict().WithError(err)
+			return nil, "", errors.HTTPConflict().WithError(err)
 		}
 
-		return nil, fmt.Errorf("%w: failed to create sso configuration", err)
+		return nil, "", fmt.Errorf("%w: failed to create sso configuration", err)
 	}
 
-	return convert(resource)
+	return read(resource)
 }
 
-// Update replaces the spec of the record.  The patch carries an optimistic
-// lock, so a change that lands between the read and the patch gives 409.
-func (c *Client) Update(ctx context.Context, organizationID ids.OrganizationID, request *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, error) {
+// Update replaces the spec of the record and returns it with its new entity
+// tag.  The checks run in this order: the organization and the record (404),
+// the tag (409), the request (400).  The patch carries an optimistic lock, so a
+// change that lands between the read and the patch also gives 409.  Labels and
+// annotations start from the stored ones: a label that another writer set
+// stays, and the labels that identity needs are set again.
+func (c *Client) Update(ctx context.Context, organizationID ids.OrganizationID, ifMatch string, request *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, string, error) {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	current, err := c.get(ctx, organization)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+
+	if err := requireTag(current, ifMatch); err != nil {
+		return nil, "", err
 	}
 
 	if err := c.validate(ctx, organization, request); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	required, err := generate(ctx, organization, request)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if err := conversion.UpdateObjectMetadata(required, current, common.IdentityMetadataMutator); err != nil {
-		return nil, fmt.Errorf("%w: failed to merge metadata", err)
+		return nil, "", fmt.Errorf("%w: failed to merge metadata", err)
 	}
 
 	updated := current.DeepCopy()
-	updated.Labels = required.Labels
-	updated.Annotations = required.Annotations
+	updated.Labels = overlay(current.Labels, required.Labels)
+	updated.Annotations = overlay(current.Annotations, required.Annotations)
 	updated.Spec = required.Spec
 
 	if err := c.client.Patch(ctx, updated, client.MergeFromWithOptions(current, &client.MergeFromWithOptimisticLock{})); err != nil {
 		if kerrors.IsConflict(err) {
-			return nil, errors.HTTPConflict().WithError(err)
+			return nil, "", changed().WithError(err)
 		}
 
 		// A delete that lands between the read and the patch leaves no record.
 		if kerrors.IsNotFound(err) {
-			return nil, errors.HTTPNotFound().WithError(err)
+			return nil, "", errors.HTTPNotFound().WithError(err)
 		}
 
-		return nil, fmt.Errorf("%w: failed to patch sso configuration", err)
+		return nil, "", fmt.Errorf("%w: failed to patch sso configuration", err)
 	}
 
-	return convert(updated)
+	return read(updated)
 }
 
-// Delete deletes the record, in every state.
-func (c *Client) Delete(ctx context.Context, organizationID ids.OrganizationID) error {
+// Delete deletes the record, in every state.  The checks run in this order:
+// the organization and the record (404), then the tag (409).  The delete
+// carries the UID and the resource version of the read as preconditions, so a
+// record that changes or is created again between the read and the delete
+// also gives 409.
+func (c *Client) Delete(ctx context.Context, organizationID ids.OrganizationID, ifMatch string) error {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
 		return err
 	}
 
-	if organization.Namespace == "" {
-		return errors.HTTPNotFound()
+	current, err := c.get(ctx, organization)
+	if err != nil {
+		return err
 	}
 
-	resource := &unikornv1.OrganizationSSO{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: organization.Namespace,
-			Name:      Name(organizationID),
-		},
+	if err := requireTag(current, ifMatch); err != nil {
+		return err
 	}
 
-	if err := c.client.Delete(ctx, resource); err != nil {
+	if err := c.client.Delete(ctx, current, client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}); err != nil {
+		if kerrors.IsConflict(err) {
+			return changed().WithError(err)
+		}
+
 		if kerrors.IsNotFound(err) {
 			return errors.HTTPNotFound().WithError(err)
 		}

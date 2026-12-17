@@ -1021,6 +1021,9 @@ type AllocationIDParameter = AllocationId
 // GroupidParameter A group ID.
 type GroupidParameter = GroupId
 
+// IfMatchParameter defines model for ifMatchParameter.
+type IfMatchParameter = string
+
 // Oauth2ProvderIDParameter An OAuth2 provider ID.
 type Oauth2ProvderIDParameter = Oauth2ProviderId
 
@@ -1175,6 +1178,22 @@ type GetApiV1OrganizationsParams struct {
 
 // GetApiV1OrganizationsParamsInclude defines parameters for GetApiV1Organizations.
 type GetApiV1OrganizationsParamsInclude string
+
+// DeleteApiV1OrganizationsOrganizationIDSsoParams defines parameters for DeleteApiV1OrganizationsOrganizationIDSso.
+type DeleteApiV1OrganizationsOrganizationIDSsoParams struct {
+	// IfMatch The entity tag of the SSO record from the ETag header of the read that
+	// this write is based on.  A weak prefix (W/) is ignored.  A tag that does
+	// not name the stored record gives 409, and so does "*".
+	IfMatch IfMatchParameter `json:"If-Match"`
+}
+
+// PutApiV1OrganizationsOrganizationIDSsoParams defines parameters for PutApiV1OrganizationsOrganizationIDSso.
+type PutApiV1OrganizationsOrganizationIDSsoParams struct {
+	// IfMatch The entity tag of the SSO record from the ETag header of the read that
+	// this write is based on.  A weak prefix (W/) is ignored.  A tag that does
+	// not name the stored record gives 409, and so does "*".
+	IfMatch IfMatchParameter `json:"If-Match"`
+}
 
 // PostApiV1OrganizationsJSONRequestBody defines body for PostApiV1Organizations for application/json ContentType.
 type PostApiV1OrganizationsJSONRequestBody = OrganizationWrite
