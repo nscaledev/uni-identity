@@ -140,3 +140,17 @@ func TestAllowCaller(t *testing.T) {
 		})
 	}
 }
+
+// TestAllowCallerWriteRefusalNamesTheRule checks that a system account write
+// without an impersonated user gets a 403 that names the rule it breaks.
+func TestAllowCallerWriteRefusalNamesTheRule(t *testing.T) {
+	t.Parallel()
+
+	info := &authorization.Info{SystemAccount: true, Userinfo: &openapi.Userinfo{Sub: "org-service"}}
+	ctx := principal.NewContext(authorization.NewContext(t.Context(), info), &principal.Principal{Type: openapi.Service, Actor: "ci-robot"})
+
+	err := sso.AllowCaller(principal.NewImpersonateContext(ctx), true)
+	require.Error(t, err)
+	require.True(t, errors.IsForbidden(err))
+	require.Contains(t, err.Error(), "impersonates a user")
+}

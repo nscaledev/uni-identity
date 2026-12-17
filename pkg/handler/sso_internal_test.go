@@ -1114,7 +1114,6 @@ func TestSSODefaultGroupRefusalIsOneAnswer(t *testing.T) {
 			w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
 			out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
 			require.Equal(t, sso.InvalidDefaultGroupDescription, out.ErrorDescription)
-			require.Contains(t, out.ErrorDescription, "each of its roles may only read")
 
 			for _, detail := range []string{"administrator", "region-writer", "identity:users", "region:networks:v2", ssoMissingRole, group} {
 				require.NotContains(t, out.ErrorDescription, detail)

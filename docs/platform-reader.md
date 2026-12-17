@@ -4,7 +4,7 @@
 It exists so staff support tooling can gain cross-organization read visibility without the
 blast radius of `platform-administrator` (broad global CRUD, without
 `identity:organizations/sso`). It is the first real wildcard consumer of the
-generic global-role-binding mechanism landed by ID-398 (PR #533). Every
+generic global-role-binding mechanism that PR #533 added. Every
 wildcard-specific runtime behaviour goes live in production for the first
 time with this role. That behaviour is the render-time guard, the runtime read
 clamp and the issuer-wide blast radius.
