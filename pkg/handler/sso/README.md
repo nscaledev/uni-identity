@@ -68,7 +68,7 @@ with the description `organization is not provisioned`.
 
 These answers need a call that reaches the handler. An impersonated call
 whose user has no global role binding fails earlier, in the ACL build. That
-build looks up the organization namespace, finds none and returns 500.
+build fails and returns 500.
 
 ### Semantic Validation
 

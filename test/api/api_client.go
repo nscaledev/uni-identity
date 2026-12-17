@@ -123,10 +123,10 @@ var ErrNoCACertificate = errors.New("no certificate in CA file")
 
 // NewImpersonatingAPIClient builds a client that authenticates as a system
 // account with an mTLS client certificate and impersonates the user with the
-// given subject in the test organization, as the organization service does.
-// It sends no bearer token: with one, the server authenticates the token and
-// not the certificate.  caCertPath names the PEM file of the ingress CA; empty
-// means the system roots.
+// given subject in the test organization, as the intended org-service caller
+// will.  It sends no bearer token: with one, the server authenticates the
+// token and not the certificate.  caCertPath names the PEM file of the ingress
+// CA; empty means the system roots.
 func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{certificate},

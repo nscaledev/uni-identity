@@ -199,7 +199,8 @@ the standard case for kind-generated fixtures.
 
 `hack/ci/test-values.yaml` also maps the CN `ci-sso-service` to a test role `ci-sso-service`, which
 holds the global scope `identity:organizations/sso`. The SSO integration spec issues a certificate
-with that CN and impersonates a user, as the organization service does. No other spec uses it.
+with that CN and impersonates a user, as the intended org-service caller will.
+No other spec uses it.
 
 The fixture creates:
 

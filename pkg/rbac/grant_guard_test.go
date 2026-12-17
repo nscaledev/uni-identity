@@ -431,9 +431,10 @@ func TestAdministratorCannotWriteOAuth2Providers(t *testing.T) {
 
 // TestNoSeededRoleHoldsTheSSOScope pins that no role the chart seeds lists the
 // SSO scope in any scope block, whatever the operations.  The SSO API admits
-// only system accounts, and the organization service holds the scope through a
-// role of its own chart.  A seeded role that lists the scope widens SSO access
-// past that design to the system accounts or users bound to the role.
+// only system accounts, and the intended org-service caller will hold the scope
+// through a role of its own chart.  A seeded role that lists the scope widens
+// SSO access past that design to the system accounts or users bound to the
+// role.
 func TestNoSeededRoleHoldsTheSSOScope(t *testing.T) {
 	t.Parallel()
 
