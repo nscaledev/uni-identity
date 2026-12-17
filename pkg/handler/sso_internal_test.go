@@ -1131,8 +1131,9 @@ func TestSSOVersion(t *testing.T) {
 
 	// The stored record is uid-1 at generation 3.  Each tag names another
 	// read: an older and a newer generation, a record of another UID with
-	// the same generation, a wildcard and an empty value.
-	for _, tag := range []string{`"uid-1/2"`, `"uid-1/4"`, `"uid-0/3"`, `*`, ``} {
+	// the same generation, a wildcard, an empty value and the right value
+	// without its quotes.
+	for _, tag := range []string{`"uid-1/2"`, `"uid-1/4"`, `"uid-0/3"`, `*`, ``, `uid-1/3`} {
 		t.Run("When the tag "+tag+" does not name the stored record the PUT returns a conflict and changes nothing", func(t *testing.T) {
 			t.Parallel()
 
@@ -1177,6 +1178,35 @@ func TestSSOVersion(t *testing.T) {
 		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/3"`, nil)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When a DELETE matches the tag it deletes only the record that it read", func(t *testing.T) {
+		t.Parallel()
+
+		var preconditions *metav1.Preconditions
+
+		h, store := newSSOHandler(t, &interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				options := &client.DeleteOptions{}
+				options.ApplyOptions(opts)
+				preconditions = options.Preconditions
+
+				return c.Delete(ctx, obj, opts...)
+			},
+		}, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		before, err := ssoStored(t, store)
+		require.NoError(t, err)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/3"`, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		ssoRequireNoRecord(t, store)
+
+		require.NotNil(t, preconditions)
+		require.NotNil(t, preconditions.UID)
+		require.Equal(t, types.UID("uid-1"), *preconditions.UID)
+		require.NotNil(t, preconditions.ResourceVersion)
+		require.Equal(t, before.ResourceVersion, *preconditions.ResourceVersion)
 	})
 
 	t.Run("When a write lands between the read and the delete it returns a conflict and keeps the record", func(t *testing.T) {
@@ -1250,6 +1280,23 @@ func TestSSOUpdateLabels(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "uni-auth0", record.Labels["example.com/owner"])
 		require.Equal(t, "sso", record.Labels[constants.NameLabel])
+	})
+
+	t.Run("When another writer set an annotation the PUT keeps it", func(t *testing.T) {
+		t.Parallel()
+
+		stored := ssoRecord(t, "uid-1", 3, ssoLabels())
+		stored.Annotations = map[string]string{"example.com/note": "kept"}
+
+		h, store := newSSOHandler(t, nil, append(ssoObjects(), stored)...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/3"`, ssoTrial("con_2"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, "kept", record.Annotations["example.com/note"])
+		require.Equal(t, "org-service", record.Annotations[constants.ModifierAnnotation])
 	})
 
 	t.Run("When a required label is wrong or missing the PUT sets it again", func(t *testing.T) {
