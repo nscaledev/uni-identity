@@ -43,6 +43,7 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -309,6 +310,35 @@ func ssoFreshTag(t *testing.T, h *Handler, organization string) string {
 	return sso.ETag(record)
 }
 
+// ssoLabels are the labels that identity sets on the record of the test
+// organization.
+func ssoLabels() map[string]string {
+	return map[string]string{
+		constants.NameLabel:         "sso",
+		constants.OrganizationLabel: ssoOrganization,
+	}
+}
+
+// ssoRecord is a stored trial record of the test organization with a UID and
+// a generation.  The fake client sets neither by itself.
+func ssoRecord(t *testing.T, uid string, generation int64, labels map[string]string) *unikornv1.OrganizationSSO {
+	t.Helper()
+
+	return &unikornv1.OrganizationSSO{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace:  ssoOrganizationNamespace,
+			Name:       sso.Name(ssoOrganizationID(t, ssoOrganization)),
+			UID:        types.UID(uid),
+			Generation: generation,
+			Labels:     labels,
+		},
+		Spec: unikornv1.OrganizationSSOSpec{
+			State:        unikornv1.OrganizationSSOStateTrial,
+			ConnectionID: ssoString("con_1"),
+		},
+	}
+}
+
 // ssoPostRaw sends a POST with a raw body as the organization service.
 func ssoPostRaw(t *testing.T, h *Handler, raw string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -527,12 +557,13 @@ func TestSSOUnprovisionedOrganization(t *testing.T) {
 		t.Run("When the organization is not provisioned "+method+" returns not found", func(t *testing.T) {
 			t.Parallel()
 
-			// A real API server rejects a namespaced request with an empty
-			// namespace, where the fake reports not found, so the handler must
-			// not send one.
+			// A real API server refuses every namespaced read with an empty
+			// namespace, the group read of the default-group check included,
+			// where the fake reports not found.  So the handler must not send
+			// one.
 			h, _ := newSSOHandler(t, &interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-					if _, ok := obj.(*unikornv1.OrganizationSSO); ok && key.Namespace == "" {
+					if key.Namespace == "" {
 						return errSSOStoreUnavailable
 					}
 
@@ -551,6 +582,7 @@ func TestSSOUnprovisionedOrganization(t *testing.T) {
 
 			if method == http.MethodPut {
 				body = ssoTrial("con_1")
+				body.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
 			}
 
 			w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), method, ssoUnprovisioned, body)
@@ -894,7 +926,8 @@ func TestSSOUpdate(t *testing.T) {
 		ssoCreate(t, h, ssoTrial("con_1"))
 
 		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_2"))
-		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		require.Equal(t, sso.ChangedDescription, out.ErrorDescription)
 
 		record, err := ssoStored(t, store)
 		require.NoError(t, err)
@@ -1029,6 +1062,208 @@ func TestSSODelete(t *testing.T) {
 		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, nil)
 		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
 		ssoRequireConnection(t, store, "con_1")
+	})
+}
+
+func TestSSOVersion(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When a GET reads the record it returns the tag of its UID and generation", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, `"uid-1/3"`, w.Header().Get("ETag"))
+	})
+
+	t.Run("When a POST creates the record it returns the tag of the created record", func(t *testing.T) {
+		t.Parallel()
+
+		// The fake client sets no UID and no generation on create.  The
+		// interceptor sets the values that a real API server returns, so the
+		// test fails when the handler builds the tag before the create.
+		h, store := newSSOHandler(t, &interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if err := c.Create(ctx, obj, opts...); err != nil {
+					return err
+				}
+
+				obj.SetUID(types.UID("uid-1"))
+				obj.SetGeneration(1)
+
+				return nil
+			},
+		}, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		ssoRequireConnection(t, store, "con_1")
+		require.Equal(t, `"uid-1/1"`, w.Header().Get("ETag"))
+	})
+
+	for _, tag := range []string{`"uid-1/3"`, `W/"uid-1/3"`} {
+		t.Run("When the tag "+tag+" names the stored record the PUT replaces the spec and returns the tag of the patched record", func(t *testing.T) {
+			t.Parallel()
+
+			// The fake client never moves the generation.  The interceptor sets
+			// the generation that a real API server returns after a spec change,
+			// so the test fails when the handler returns the tag of its read.
+			h, store := newSSOHandler(t, &interceptor.Funcs{
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					if err := c.Patch(ctx, obj, patch, opts...); err != nil {
+						return err
+					}
+
+					obj.SetGeneration(4)
+
+					return nil
+				},
+			}, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+			w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, tag, ssoTrial("con_2"))
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			ssoRequireConnection(t, store, "con_2")
+			require.Equal(t, `"uid-1/4"`, w.Header().Get("ETag"))
+		})
+	}
+
+	// The stored record is uid-1 at generation 3.  Each tag names another
+	// read: an older and a newer generation, a record of another UID with
+	// the same generation, a wildcard and an empty value.
+	for _, tag := range []string{`"uid-1/2"`, `"uid-1/4"`, `"uid-0/3"`, `*`, ``} {
+		t.Run("When the tag "+tag+" does not name the stored record the PUT returns a conflict and changes nothing", func(t *testing.T) {
+			t.Parallel()
+
+			h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+			w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, tag, ssoTrial("con_2"))
+			out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+			require.Equal(t, sso.ChangedDescription, out.ErrorDescription)
+			ssoRequireConnection(t, store, "con_1")
+		})
+
+		t.Run("When the tag "+tag+" does not name the stored record the DELETE returns a conflict and keeps the record", func(t *testing.T) {
+			t.Parallel()
+
+			h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+			w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, tag, nil)
+			out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+			require.Equal(t, sso.ChangedDescription, out.ErrorDescription)
+			ssoRequireConnection(t, store, "con_1")
+		})
+	}
+
+	t.Run("When the record was deleted and created again after the read the DELETE returns a conflict and keeps the new record", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-2", 1, ssoLabels()))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/1"`, nil)
+		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, types.UID("uid-2"), record.UID)
+	})
+
+	t.Run("When the tag names the stored record the DELETE removes it", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/3"`, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When a write lands between the read and the delete it returns a conflict and keeps the record", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, &interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				concurrent := &unikornv1.OrganizationSSO{}
+				if err := c.Get(ctx, client.ObjectKeyFromObject(obj), concurrent); err != nil {
+					return err
+				}
+
+				concurrent.Spec.ConnectionName = ssoString("concurrent")
+
+				if err := c.Update(ctx, concurrent); err != nil {
+					return err
+				}
+
+				return c.Delete(ctx, obj, opts...)
+			},
+		}, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/3"`, nil)
+		out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		require.Equal(t, sso.ChangedDescription, out.ErrorDescription)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, ssoString("concurrent"), record.Spec.ConnectionName)
+	})
+}
+
+func TestSSOUpdateOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When the organization has no record a PUT with an invalid body returns not found", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/1"`, ssoTrial(""))
+		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
+	})
+
+	t.Run("When the tag is stale a PUT with an invalid body returns a conflict", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/2"`, ssoTrial(""))
+		ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		ssoRequireConnection(t, store, "con_1")
+	})
+}
+
+func TestSSOUpdateLabels(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When another writer set a label the PUT keeps it", func(t *testing.T) {
+		t.Parallel()
+
+		labels := ssoLabels()
+		labels["example.com/owner"] = "uni-auth0"
+
+		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, labels))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/3"`, ssoTrial("con_2"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, "uni-auth0", record.Labels["example.com/owner"])
+		require.Equal(t, "sso", record.Labels[constants.NameLabel])
+	})
+
+	t.Run("When a required label is wrong or missing the PUT sets it again", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, map[string]string{constants.NameLabel: "renamed"}))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/3"`, ssoTrial("con_2"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, "sso", record.Labels[constants.NameLabel])
+		require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
 	})
 }
 
