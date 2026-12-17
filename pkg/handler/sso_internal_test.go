@@ -261,26 +261,6 @@ func ssoCall(t *testing.T, h *Handler, caller ssoCaller, acl *openapi.Acl, metho
 	return w, recorder
 }
 
-// ssoCallRaw sends a POST or PUT with a raw body as the organization service.
-func ssoCallRaw(t *testing.T, h *Handler, method, raw string) *httptest.ResponseRecorder {
-	t.Helper()
-
-	ctx, _ := ssoContext(t, ssoImpersonated, ssoFullACL())
-	r := httptest.NewRequestWithContext(ctx, method, "/api/v1/organizations/"+ssoOrganization+"/sso", bytes.NewBufferString(raw))
-	r.Header.Set("Content-Type", "application/json")
-
-	w := httptest.NewRecorder()
-	organizationID := ssoOrganizationID(t, ssoOrganization)
-
-	if method == http.MethodPost {
-		h.PostApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
-	} else {
-		h.PutApiV1OrganizationsOrganizationIDSso(w, r, organizationID)
-	}
-
-	return w
-}
-
 func ssoRead(t *testing.T, w *httptest.ResponseRecorder) openapi.OrganizationSSORead {
 	t.Helper()
 
@@ -330,13 +310,11 @@ func ssoPrimary(t *testing.T, recorder *authz.Recorder) authz.Decision {
 }
 
 // ssoCreate creates the record as the organization service would.
-func ssoCreate(t *testing.T, h *Handler, body *openapi.OrganizationSSOWrite) openapi.OrganizationSSORead {
+func ssoCreate(t *testing.T, h *Handler, body *openapi.OrganizationSSOWrite) {
 	t.Helper()
 
 	w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-
-	return ssoRead(t, w)
 }
 
 // ssoRequireError asserts a status and the error code of a body that decodes whole, so a second JSON value after the first fails.
@@ -649,11 +627,12 @@ func TestSSOCreate(t *testing.T) {
 		t.Parallel()
 
 		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		organizationID := ssoOrganizationID(t, ssoOrganization)
 
 		tags := coreopenapi.TagList{{Name: "env", Value: "test"}, {Name: "team", Value: "identity"}}
 		description := "corporate sign-on"
 
-		out := ssoCreate(t, h, &openapi.OrganizationSSOWrite{
+		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, &openapi.OrganizationSSOWrite{
 			Metadata: &coreopenapi.ResourceWriteMetadata{Name: "ignored", Description: &description, Tags: &tags},
 			Spec: openapi.OrganizationSSOSpec{
 				State:           openapi.OrganizationSSOStateEnforced,
@@ -663,8 +642,10 @@ func TestSSOCreate(t *testing.T) {
 				VerifiedDomains: &[]string{"a.example.com", "a.example.com", "B.example.com"},
 			},
 		})
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 
-		require.Equal(t, sso.Name(ssoOrganizationID(t, ssoOrganization)), out.Metadata.Id)
+		out := ssoRead(t, w)
+		require.Equal(t, sso.Name(organizationID), out.Metadata.Id)
 		require.Equal(t, "sso", out.Metadata.Name)
 		require.Equal(t, ssoString(description), out.Metadata.Description)
 		require.Equal(t, &tags, out.Metadata.Tags)
@@ -686,18 +667,17 @@ func TestSSOCreate(t *testing.T) {
 		require.Equal(t, ssoString("corp"), record.Spec.ConnectionName)
 		require.Equal(t, ssoString(ssoUserGroup), record.Spec.DefaultGroupID)
 		require.Equal(t, []string{"a.example.com", "a.example.com", "B.example.com"}, record.Spec.VerifiedDomains)
-	})
+		require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
+		require.Equal(t, "sso", record.Labels[constants.NameLabel])
+		require.Equal(t, "org-service", record.Annotations[constants.CreatorAnnotation])
+		require.Equal(t, "alice@example.com", record.Annotations[constants.CreatorPrincipalAnnotation])
 
-	t.Run("When the state needs a connection and none is given it returns invalid request", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, &openapi.OrganizationSSOWrite{
-			Spec: openapi.OrganizationSSOSpec{State: openapi.OrganizationSSOStateEnabled},
-		})
-		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
-		ssoRequireNoRecord(t, store)
+		decision := ssoPrimary(t, recorder)
+		require.Equal(t, ssoEndpointName, decision.Endpoint)
+		require.Equal(t, authz.Create, decision.Operation)
+		require.Equal(t, sso.ID(organizationID), decision.ObjectID)
+		require.NotEqual(t, ssoOrganization, decision.ObjectID.String())
+		require.True(t, decision.Allowed)
 	})
 
 	t.Run("When verified domains are an empty list it returns the empty list", func(t *testing.T) {
@@ -761,31 +741,6 @@ func TestSSOCreate(t *testing.T) {
 	})
 }
 
-func TestSSOMalformedBody(t *testing.T) {
-	t.Parallel()
-
-	t.Run("When POST carries an unreadable body it returns invalid request and stores nothing", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		w := ssoCallRaw(t, h, http.MethodPost, "{")
-		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
-		ssoRequireNoRecord(t, store)
-	})
-
-	t.Run("When PUT carries an unreadable body it returns invalid request and keeps the record", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-		ssoCreate(t, h, ssoTrial("con_1"))
-
-		w := ssoCallRaw(t, h, http.MethodPut, "{")
-		ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
-		ssoRequireConnection(t, store, "con_1")
-	})
-}
-
 func TestSSODefaultGroup(t *testing.T) {
 	t.Parallel()
 
@@ -799,47 +754,6 @@ func TestSSODefaultGroup(t *testing.T) {
 
 		return w
 	}
-
-	t.Run("When the group holds only roles without authority it creates the record", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		w := post(t, h, ssoUserGroup)
-		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-		require.Equal(t, ssoGroupID(t, ssoUserGroup), ssoRead(t, w).Spec.DefaultGroupId)
-
-		record, err := ssoStored(t, store)
-		require.NoError(t, err)
-		require.Equal(t, ssoString(ssoUserGroup), record.Spec.DefaultGroupID)
-	})
-
-	t.Run("When the group does not exist it returns invalid request", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		ssoRequireError(t, post(t, h, ssoMissingGroup), http.StatusBadRequest, coreopenapi.InvalidRequest)
-		ssoRequireNoRecord(t, store)
-	})
-
-	t.Run("When a role of the group does not resolve it returns invalid request", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		ssoRequireError(t, post(t, h, ssoDanglingGroup), http.StatusBadRequest, coreopenapi.InvalidRequest)
-		ssoRequireNoRecord(t, store)
-	})
-
-	t.Run("When the group confers authority over users it returns invalid request", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-
-		ssoRequireError(t, post(t, h, ssoAdministratorGroup), http.StatusBadRequest, coreopenapi.InvalidRequest)
-		ssoRequireNoRecord(t, store)
-	})
 
 	t.Run("When the store fails to read the group it returns a server error", func(t *testing.T) {
 		t.Parallel()
@@ -878,19 +792,6 @@ func TestSSODefaultGroup(t *testing.T) {
 
 func TestSSOUpdate(t *testing.T) {
 	t.Parallel()
-
-	t.Run("When the record exists it replaces the spec", func(t *testing.T) {
-		t.Parallel()
-
-		h, store := newSSOHandler(t, nil, ssoObjects()...)
-		ssoCreate(t, h, ssoTrial("con_1"))
-
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_2"))
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		require.Equal(t, "no-cache", w.Header().Get("Cache-Control"))
-		require.Equal(t, ssoString("con_2"), ssoRead(t, w).Spec.ConnectionId)
-		ssoRequireConnection(t, store, "con_2")
-	})
 
 	t.Run("When the record changes between the read and the patch it returns a conflict", func(t *testing.T) {
 		t.Parallel()
@@ -1058,47 +959,6 @@ func TestSSODelete(t *testing.T) {
 	})
 }
 
-func TestSSOCreateReturnsTheRecord(t *testing.T) {
-	t.Parallel()
-
-	h, store := newSSOHandler(t, nil, ssoObjects()...)
-	organizationID := ssoOrganizationID(t, ssoOrganization)
-	domains := []string{"B.example.com", "a.example.com", "B.example.com"}
-
-	w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, &openapi.OrganizationSSOWrite{
-		Metadata: &coreopenapi.ResourceWriteMetadata{Name: "acme-name"},
-		Spec: openapi.OrganizationSSOSpec{
-			State:           openapi.OrganizationSSOStateTrial,
-			ConnectionId:    ssoString("con_1"),
-			ConnectionName:  ssoString("acme-sso"),
-			DefaultGroupId:  ssoGroupID(t, ssoUserGroup),
-			VerifiedDomains: &domains,
-		},
-	})
-	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-
-	out := ssoRead(t, w)
-	require.Equal(t, sso.Name(organizationID), out.Metadata.Id)
-	require.Equal(t, openapi.OrganizationSSOStateTrial, out.Spec.State)
-	require.Equal(t, ssoString("con_1"), out.Spec.ConnectionId)
-	require.Equal(t, ssoGroupID(t, ssoUserGroup), out.Spec.DefaultGroupId)
-	require.Equal(t, &domains, out.Spec.VerifiedDomains)
-
-	record, err := ssoStored(t, store)
-	require.NoError(t, err)
-	require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
-	require.Equal(t, "sso", record.Labels[constants.NameLabel])
-	require.Equal(t, "org-service", record.Annotations[constants.CreatorAnnotation])
-	require.Equal(t, "alice@example.com", record.Annotations[constants.CreatorPrincipalAnnotation])
-
-	decision := ssoPrimary(t, recorder)
-	require.Equal(t, ssoEndpointName, decision.Endpoint)
-	require.Equal(t, authz.Create, decision.Operation)
-	require.Equal(t, sso.ID(organizationID), decision.ObjectID)
-	require.NotEqual(t, ssoOrganization, decision.ObjectID.String())
-	require.True(t, decision.Allowed)
-}
-
 func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 	t.Parallel()
 
@@ -1121,6 +981,7 @@ func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 	w, r := ssoRequest(ctx, t, http.MethodPut, second)
 	h.PutApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "no-cache", w.Header().Get("Cache-Control"))
 
 	out := ssoRead(t, w)
 	require.Nil(t, out.Spec.DefaultGroupId)

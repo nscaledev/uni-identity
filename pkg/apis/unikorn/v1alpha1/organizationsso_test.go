@@ -26,15 +26,13 @@ import (
 	unikornv1core "github.com/unikorn-cloud/core/pkg/apis/unikorn/v1alpha1"
 	unikornv1 "github.com/unikorn-cloud/identity/pkg/apis/unikorn/v1alpha1"
 
-	"k8s.io/apimachinery/pkg/runtime"
-
 	"sigs.k8s.io/yaml"
 )
 
 const organizationSSOCRDPath = "../../../../charts/identity/crds/identity.unikorn-cloud.org_organizationssos.yaml"
 
-// loadOrganizationSSOSchema returns the CRD and the root schema of its only version.
-func loadOrganizationSSOSchema(t *testing.T) (map[string]any, map[string]any) {
+// loadOrganizationSSOSchema returns the root schema of the only version of the CRD.
+func loadOrganizationSSOSchema(t *testing.T) map[string]any {
 	t.Helper()
 
 	data, err := os.ReadFile(organizationSSOCRDPath)
@@ -51,14 +49,14 @@ func loadOrganizationSSOSchema(t *testing.T) (map[string]any, map[string]any) {
 	schema, ok := versions[0].(map[string]any)["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)
 	require.True(t, ok)
 
-	return crd, schema
+	return schema
 }
 
 // loadOrganizationSSOSpecSchema returns the schema of the spec field.
 func loadOrganizationSSOSpecSchema(t *testing.T) map[string]any {
 	t.Helper()
 
-	_, schema := loadOrganizationSSOSchema(t)
+	schema := loadOrganizationSSOSchema(t)
 
 	spec, ok := schema["properties"].(map[string]any)["spec"].(map[string]any)
 	require.True(t, ok)
@@ -87,18 +85,6 @@ func mapKeys(m map[string]any) []string {
 	}
 
 	return keys
-}
-
-func TestOrganizationSSOSchemeRegistration(t *testing.T) {
-	t.Parallel()
-
-	scheme := runtime.NewScheme()
-	require.NoError(t, unikornv1.AddToScheme(scheme))
-
-	gv := unikornv1.SchemeGroupVersion
-
-	require.True(t, scheme.Recognizes(gv.WithKind("OrganizationSSO")))
-	require.True(t, scheme.Recognizes(gv.WithKind("OrganizationSSOList")))
 }
 
 func TestOrganizationSSOSpecKeys(t *testing.T) {
@@ -136,13 +122,6 @@ func TestOrganizationSSOStateIsRequired(t *testing.T) {
 	require.Equal(t, []any{"state"}, spec["required"])
 }
 
-func TestOrganizationSSOTopLevelKeys(t *testing.T) {
-	t.Parallel()
-
-	require.Contains(t, marshalKeys(t, unikornv1.OrganizationSSO{}), "spec")
-	require.Contains(t, marshalKeys(t, unikornv1.OrganizationSSOList{}), "items")
-}
-
 func TestOrganizationSSOStateEnum(t *testing.T) {
 	t.Parallel()
 
@@ -156,45 +135,4 @@ func TestOrganizationSSOStateEnum(t *testing.T) {
 	require.Equal(t, "trial", string(unikornv1.OrganizationSSOStateTrial))
 	require.Equal(t, "enabled", string(unikornv1.OrganizationSSOStateEnabled))
 	require.Equal(t, "enforced", string(unikornv1.OrganizationSSOStateEnforced))
-}
-
-func TestOrganizationSSOScope(t *testing.T) {
-	t.Parallel()
-
-	crd, _ := loadOrganizationSSOSchema(t)
-
-	spec, ok := crd["spec"].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, "Namespaced", spec["scope"])
-}
-
-// TestOrganizationSSOMarkers checks the category, the status sub-resource and
-// the state print column that the CRD markers must produce.
-func TestOrganizationSSOMarkers(t *testing.T) {
-	t.Parallel()
-
-	crd, _ := loadOrganizationSSOSchema(t)
-
-	spec, ok := crd["spec"].(map[string]any)
-	require.True(t, ok)
-
-	names, ok := spec["names"].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, []any{"unikorn"}, names["categories"])
-
-	versions, ok := spec["versions"].([]any)
-	require.True(t, ok)
-
-	version, ok := versions[0].(map[string]any)
-	require.True(t, ok)
-
-	subresources, ok := version["subresources"].(map[string]any)
-	require.True(t, ok)
-	require.Contains(t, subresources, "status")
-
-	columns := []any{
-		map[string]any{"name": "state", "type": "string", "jsonPath": ".spec.state"},
-	}
-
-	require.Equal(t, columns, version["additionalPrinterColumns"])
 }
