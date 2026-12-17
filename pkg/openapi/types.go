@@ -534,9 +534,6 @@ type OrganizationSSOSpec struct {
 
 	// State The SSO state of an organization.
 	State OrganizationSSOState `json:"state"`
-
-	// VerifiedDomains The verified domains of the Auth0 connection, stored as Auth0 reports them.
-	VerifiedDomains *[]string `json:"verifiedDomains,omitempty"`
 }
 
 // OrganizationSSOState The SSO state of an organization.
@@ -544,11 +541,19 @@ type OrganizationSSOState string
 
 // OrganizationSSOWrite An SSO configuration create or update object.
 type OrganizationSSOWrite struct {
-	// Metadata Metadata required for all API resource reads and writes.
-	Metadata *externalRef0.ResourceWriteMetadata `json:"metadata,omitempty"`
+	// Metadata The metadata of an SSO configuration write.  The record name is fixed,
+	// and the record has no description, so the write carries only tags.
+	Metadata *OrganizationSSOWriteMetadata `json:"metadata,omitempty"`
 
 	// Spec The SSO configuration of an organization.
 	Spec OrganizationSSOSpec `json:"spec"`
+}
+
+// OrganizationSSOWriteMetadata The metadata of an SSO configuration write.  The record name is fixed,
+// and the record has no description, so the write carries only tags.
+type OrganizationSSOWriteMetadata struct {
+	// Tags A list of tags.
+	Tags *externalRef0.TagList `json:"tags,omitempty"`
 }
 
 // OrganizationSpec An organization.

@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -107,11 +106,6 @@ func convert(in *unikornv1.OrganizationSSO) (*openapi.OrganizationSSORead, error
 		out.Spec.DefaultGroupId = &groupID
 	}
 
-	if in.Spec.VerifiedDomains != nil {
-		domains := slices.Clone(in.Spec.VerifiedDomains)
-		out.Spec.VerifiedDomains = &domains
-	}
-
 	return out, nil
 }
 
@@ -125,7 +119,6 @@ func generate(ctx context.Context, organization *organizations.Meta, in *openapi
 	var tags unikornv1core.TagList
 
 	if in.Metadata != nil {
-		metadata.Description = in.Metadata.Description
 		tags = conversion.GenerateTagList(in.Metadata.Tags)
 	}
 
@@ -142,11 +135,6 @@ func generate(ctx context.Context, organization *organizations.Meta, in *openapi
 	if in.Spec.DefaultGroupId != nil {
 		groupID := in.Spec.DefaultGroupId.String()
 		out.Spec.DefaultGroupID = &groupID
-	}
-
-	// Stored as reported: no lower-casing, de-duplication or ordering.
-	if in.Spec.VerifiedDomains != nil {
-		out.Spec.VerifiedDomains = slices.Clone(*in.Spec.VerifiedDomains)
 	}
 
 	if err := common.SetIdentityMetadataOrganizationScope(ctx, &out.ObjectMeta, organization.ID); err != nil {

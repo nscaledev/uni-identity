@@ -2527,11 +2527,6 @@ components:
           type: string
         defaultGroupId:
           $ref: '#/components/schemas/groupId'
-        verifiedDomains:
-          description: The verified domains of the Auth0 connection, stored as Auth0 reports them.
-          type: array
-          items:
-            type: string
     organizationSSORead:
       description: An SSO configuration read object.
       type: object
@@ -2550,9 +2545,17 @@ components:
       - spec
       properties:
         metadata:
-          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/schemas/resourceWriteMetadata'
+          $ref: '#/components/schemas/organizationSSOWriteMetadata'
         spec:
           $ref: '#/components/schemas/organizationSSOSpec'
+    organizationSSOWriteMetadata:
+      description: |-
+        The metadata of an SSO configuration write.  The record name is fixed,
+        and the record has no description, so the write carries only tags.
+      type: object
+      properties:
+        tags:
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/schemas/tagList'
     resourceAllocation:
       description: A single quota but taking into account dynamic allocation.
       type: object
@@ -2817,8 +2820,6 @@ components:
               connectionId: con_0aB1cD2eF3gH4iJ5
               connectionName: acme-sso
               defaultGroupId: 0aaba80d-67ef-4799-b6d9-59f37e2ce2ad
-              verifiedDomains:
-              - acme.com
     allocationRequest:
       description: Creates a resource allocation.
       required: true

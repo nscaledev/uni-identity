@@ -669,16 +669,14 @@ func TestSSOCreate(t *testing.T) {
 		organizationID := ssoOrganizationID(t, ssoOrganization)
 
 		tags := coreopenapi.TagList{{Name: "env", Value: "test"}, {Name: "team", Value: "identity"}}
-		description := "corporate sign-on"
 
 		w, recorder := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, &openapi.OrganizationSSOWrite{
-			Metadata: &coreopenapi.ResourceWriteMetadata{Name: "ignored", Description: &description, Tags: &tags},
+			Metadata: &openapi.OrganizationSSOWriteMetadata{Tags: &tags},
 			Spec: openapi.OrganizationSSOSpec{
-				State:           openapi.OrganizationSSOStateEnforced,
-				ConnectionId:    ssoString("con_1"),
-				ConnectionName:  ssoString("corp"),
-				DefaultGroupId:  ssoGroupID(t, ssoUserGroup),
-				VerifiedDomains: &[]string{"a.example.com", "a.example.com", "B.example.com"},
+				State:          openapi.OrganizationSSOStateEnforced,
+				ConnectionId:   ssoString("con_1"),
+				ConnectionName: ssoString("corp"),
+				DefaultGroupId: ssoGroupID(t, ssoUserGroup),
 			},
 		})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -686,17 +684,16 @@ func TestSSOCreate(t *testing.T) {
 		out := ssoRead(t, w)
 		require.Equal(t, sso.Name(organizationID), out.Metadata.Id)
 		require.Equal(t, "sso", out.Metadata.Name)
-		require.Equal(t, ssoString(description), out.Metadata.Description)
+		require.Nil(t, out.Metadata.Description)
 		require.Equal(t, &tags, out.Metadata.Tags)
 		require.Equal(t, openapi.OrganizationSSOStateEnforced, out.Spec.State)
 		require.Equal(t, ssoString("con_1"), out.Spec.ConnectionId)
 		require.Equal(t, ssoString("corp"), out.Spec.ConnectionName)
 		require.Equal(t, ssoGroupID(t, ssoUserGroup), out.Spec.DefaultGroupId)
-		require.Equal(t, &[]string{"a.example.com", "a.example.com", "B.example.com"}, out.Spec.VerifiedDomains)
 
 		record, err := ssoStored(t, store)
 		require.NoError(t, err)
-		require.Equal(t, description, record.Annotations[constants.DescriptionAnnotation])
+		require.NotContains(t, record.Annotations, constants.DescriptionAnnotation)
 		require.Len(t, record.Spec.Tags, 2)
 		require.Equal(t, "env", record.Spec.Tags[0].Name)
 		require.Equal(t, "test", record.Spec.Tags[0].Value)
@@ -705,7 +702,6 @@ func TestSSOCreate(t *testing.T) {
 		require.Equal(t, ssoString("con_1"), record.Spec.ConnectionID)
 		require.Equal(t, ssoString("corp"), record.Spec.ConnectionName)
 		require.Equal(t, ssoString(ssoUserGroup), record.Spec.DefaultGroupID)
-		require.Equal(t, []string{"a.example.com", "a.example.com", "B.example.com"}, record.Spec.VerifiedDomains)
 		require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
 		require.Equal(t, "sso", record.Labels[constants.NameLabel])
 		require.Equal(t, "org-service", record.Annotations[constants.CreatorAnnotation])
@@ -717,22 +713,6 @@ func TestSSOCreate(t *testing.T) {
 		require.Equal(t, sso.ID(organizationID), decision.ObjectID)
 		require.NotEqual(t, ssoOrganization, decision.ObjectID.String())
 		require.True(t, decision.Allowed)
-	})
-
-	t.Run("When verified domains are an empty list it returns the empty list", func(t *testing.T) {
-		t.Parallel()
-
-		h, _ := newSSOHandler(t, nil, ssoObjects()...)
-
-		body := ssoTrial("con_1")
-		body.Spec.VerifiedDomains = &[]string{}
-
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
-		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-
-		out := ssoRead(t, w)
-		require.NotNil(t, out.Spec.VerifiedDomains)
-		require.Empty(t, *out.Spec.VerifiedDomains)
 	})
 
 	t.Run("When the state needs a connection the message names the state", func(t *testing.T) {
@@ -1005,7 +985,6 @@ func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 
 	first := ssoTrial("con_1")
 	first.Spec.DefaultGroupId = ssoGroupID(t, ssoUserGroup)
-	first.Spec.VerifiedDomains = &[]string{"a.example.com"}
 	ssoCreate(t, h, first)
 
 	recorder := &authz.Recorder{}
@@ -1024,7 +1003,6 @@ func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 
 	out := ssoRead(t, w)
 	require.Nil(t, out.Spec.DefaultGroupId)
-	require.Nil(t, out.Spec.VerifiedDomains)
 	require.Equal(t, openapi.OrganizationSSOStateEnabled, out.Spec.State)
 	require.Equal(t, ssoString("con_2"), out.Spec.ConnectionId)
 
@@ -1032,7 +1010,6 @@ func TestSSOUpdateReplacesTheSpec(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, unikornv1.OrganizationSSOState(openapi.OrganizationSSOStateEnabled), record.Spec.State)
 	require.Nil(t, record.Spec.DefaultGroupID)
-	require.Empty(t, record.Spec.VerifiedDomains)
 	require.Equal(t, ssoString("con_2"), record.Spec.ConnectionID)
 	require.Equal(t, ssoOrganization, record.Labels[constants.OrganizationLabel])
 	require.Equal(t, "sso", record.Labels[constants.NameLabel])

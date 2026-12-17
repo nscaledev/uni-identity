@@ -463,9 +463,6 @@ type OrganizationSSOSpec struct {
 	// DefaultGroupID is the group that an SSO joiner is added to.  Absent
 	// means the joiner gets no access.
 	DefaultGroupID *string `json:"defaultGroupID,omitempty"`
-	// VerifiedDomains are the verified domains of the Auth0 connection,
-	// stored as Auth0 reports them: not lower-cased, de-duplicated or sorted.
-	VerifiedDomains []string `json:"verifiedDomains,omitempty"`
 }
 
 type OrganizationSSOStatus struct {
