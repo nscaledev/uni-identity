@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
 
 	"github.com/unikorn-cloud/core/pkg/constants"
@@ -48,6 +49,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 const (
@@ -778,9 +780,37 @@ func TestSSOGetConnection(t *testing.T) {
 		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial, "con_1"))...)
 		ssoCreate(t, h, ssoTrial("con_1"))
 
-		connection := ssoConnection(t, h)
-		require.Equal(t, openapi.On, connection.State)
-		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, connection.Organizations)
+		var lines []string
+
+		logger := funcr.NewJSON(func(obj string) { lines = append(lines, obj) }, funcr.Options{})
+
+		ctx, _ := ssoContext(t, ssoSystemAccount, ssoFullACL())
+		w, r := ssoRequest(log.IntoContext(ctx, logger), t, http.MethodGet, nil)
+		h.GetApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		out := ssoRead(t, w)
+		require.NotNil(t, out.Status)
+		require.Equal(t, openapi.On, out.Status.Connection.State)
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, out.Status.Connection.Organizations)
+
+		var unconsented []map[string]any
+
+		for _, line := range lines {
+			var entry map[string]any
+
+			require.NoError(t, json.Unmarshal([]byte(line), &entry))
+
+			if entry["msg"] == "SSO record names the connection of the path organization, which does not list it" {
+				unconsented = append(unconsented, entry)
+			}
+		}
+
+		require.Len(t, unconsented, 1)
+		require.EqualValues(t, 0, unconsented[0]["level"])
+		require.Equal(t, ssoOrganizationID(t, ssoOrganization).String(), unconsented[0]["pathOrganizationID"])
+		require.Equal(t, "con_1", unconsented[0]["connectionID"])
+		require.Equal(t, ssoOrganizationID(t, ssoOtherOrganization).String(), unconsented[0]["organizationID"])
 	})
 
 	t.Run("When the record has the state none the connection is off with an empty list", func(t *testing.T) {

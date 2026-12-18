@@ -84,6 +84,14 @@ func named(record unikornv1.OrganizationSSO, name string) unikornv1.Organization
 	return record
 }
 
+// emptyConnection is a record whose connection ID is set and empty.
+func emptyConnection(record unikornv1.OrganizationSSO) unikornv1.OrganizationSSO {
+	empty := ""
+	record.Spec.ConnectionID = &empty
+
+	return record
+}
+
 const (
 	none     = unikornv1.OrganizationSSOStateNone
 	trial    = unikornv1.OrganizationSSOStateTrial
@@ -201,7 +209,7 @@ func Cases() []Case {
 			Name:       "When the connection ID is empty the connection is off",
 			Owner:      CaseOwner,
 			Connection: "",
-			Records:    []unikornv1.OrganizationSSO{caseRecord(CaseOwner, trial, CaseConnection)},
+			Records:    []unikornv1.OrganizationSSO{emptyConnection(caseRecord(CaseOwner, trial, CaseConnection))},
 			Want:       Result{},
 		},
 		{
