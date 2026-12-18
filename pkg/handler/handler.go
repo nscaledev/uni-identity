@@ -1064,9 +1064,10 @@ func (h *Handler) ssoClient() *sso.Client {
 // identity:organizations grant never reaches it.
 const ssoEndpoint = "identity:organizations/sso"
 
-// writeSSO reads the request body, runs the write and replies with its result.
-// The caller has already passed the scope check and the caller guard.
-func (h *Handler) writeSSO(w http.ResponseWriter, r *http.Request, organizationID ids.OrganizationID, status int, write func(context.Context, ids.OrganizationID, *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, error)) {
+// writeSSO reads the request body, runs the write and replies with its result
+// and its entity tag.  The caller has already passed the scope check and the
+// caller guard.
+func (h *Handler) writeSSO(w http.ResponseWriter, r *http.Request, organizationID ids.OrganizationID, status int, write func(context.Context, ids.OrganizationID, *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, string, error)) {
 	request := &openapi.OrganizationSSOWrite{}
 
 	if err := util.ReadJSONBody(r, request); err != nil {
@@ -1074,13 +1075,14 @@ func (h *Handler) writeSSO(w http.ResponseWriter, r *http.Request, organizationI
 		return
 	}
 
-	result, err := write(r.Context(), organizationID, request)
+	result, tag, err := write(r.Context(), organizationID, request)
 	if err != nil {
 		errors.HandleError(w, r, err)
 		return
 	}
 
 	h.setUncacheable(w)
+	w.Header().Set("ETag", tag)
 	util.WriteJSONResponse(w, r, status, result)
 }
 
@@ -1095,13 +1097,14 @@ func (h *Handler) GetApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, 
 		return
 	}
 
-	result, err := h.ssoClient().Get(r.Context(), organizationID)
+	result, tag, err := h.ssoClient().Get(r.Context(), organizationID)
 	if err != nil {
 		errors.HandleError(w, r, err)
 		return
 	}
 
 	h.setUncacheable(w)
+	w.Header().Set("ETag", tag)
 	util.WriteJSONResponse(w, r, http.StatusOK, result)
 }
 
@@ -1122,7 +1125,7 @@ func (h *Handler) PostApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter,
 	h.writeSSO(w, r, organizationID, http.StatusCreated, h.ssoClient().Create)
 }
 
-func (h *Handler) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+func (h *Handler) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter, params openapi.PutApiV1OrganizationsOrganizationIDSsoParams) {
 	if err := rbac.AllowOrganizationScopeOn(r.Context(), primary(ssoEndpoint, authz.Update, sso.ID(organizationID)), organizationID); err != nil {
 		errors.HandleError(w, r, err)
 		return
@@ -1133,10 +1136,14 @@ func (h *Handler) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, 
 		return
 	}
 
-	h.writeSSO(w, r, organizationID, http.StatusOK, h.ssoClient().Update)
+	update := func(ctx context.Context, organizationID ids.OrganizationID, request *openapi.OrganizationSSOWrite) (*openapi.OrganizationSSORead, string, error) {
+		return h.ssoClient().Update(ctx, organizationID, params.IfMatch, request)
+	}
+
+	h.writeSSO(w, r, organizationID, http.StatusOK, update)
 }
 
-func (h *Handler) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+func (h *Handler) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter, params openapi.DeleteApiV1OrganizationsOrganizationIDSsoParams) {
 	if err := rbac.AllowOrganizationScopeOn(r.Context(), primary(ssoEndpoint, authz.Delete, sso.ID(organizationID)), organizationID); err != nil {
 		errors.HandleError(w, r, err)
 		return
@@ -1147,7 +1154,7 @@ func (h *Handler) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWrite
 		return
 	}
 
-	if err := h.ssoClient().Delete(r.Context(), organizationID); err != nil {
+	if err := h.ssoClient().Delete(r.Context(), organizationID, params.IfMatch); err != nil {
 		errors.HandleError(w, r, err)
 		return
 	}

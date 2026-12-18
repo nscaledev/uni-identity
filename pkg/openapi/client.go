@@ -231,7 +231,7 @@ type ClientInterface interface {
 	PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDRotate(ctx context.Context, organizationID OrganizationIDParameter, serviceAccountID ServiceAccountIDParameter, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteApiV1OrganizationsOrganizationIDSso request
-	DeleteApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DeleteApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, params *DeleteApiV1OrganizationsOrganizationIDSsoParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetApiV1OrganizationsOrganizationIDSso request
 	GetApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -242,9 +242,9 @@ type ClientInterface interface {
 	PostApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutApiV1OrganizationsOrganizationIDSsoWithBody request with any body
-	PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	PutApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetApiV1OrganizationsOrganizationIDUsers request
 	GetApiV1OrganizationsOrganizationIDUsers(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -910,8 +910,8 @@ func (c *Client) PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccou
 	return c.Client.Do(req)
 }
 
-func (c *Client) DeleteApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteApiV1OrganizationsOrganizationIDSsoRequest(c.Server, organizationID)
+func (c *Client) DeleteApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, params *DeleteApiV1OrganizationsOrganizationIDSsoParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteApiV1OrganizationsOrganizationIDSsoRequest(c.Server, organizationID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -958,8 +958,8 @@ func (c *Client) PostApiV1OrganizationsOrganizationIDSso(ctx context.Context, or
 	return c.Client.Do(req)
 }
 
-func (c *Client) PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(c.Server, organizationID, contentType, body)
+func (c *Client) PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(c.Server, organizationID, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -970,8 +970,8 @@ func (c *Client) PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx context.Cont
 	return c.Client.Do(req)
 }
 
-func (c *Client) PutApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutApiV1OrganizationsOrganizationIDSsoRequest(c.Server, organizationID, body)
+func (c *Client) PutApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutApiV1OrganizationsOrganizationIDSsoRequest(c.Server, organizationID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2822,7 +2822,7 @@ func NewPostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDRotat
 }
 
 // NewDeleteApiV1OrganizationsOrganizationIDSsoRequest generates requests for DeleteApiV1OrganizationsOrganizationIDSso
-func NewDeleteApiV1OrganizationsOrganizationIDSsoRequest(server string, organizationID OrganizationIDParameter) (*http.Request, error) {
+func NewDeleteApiV1OrganizationsOrganizationIDSsoRequest(server string, organizationID OrganizationIDParameter, params *DeleteApiV1OrganizationsOrganizationIDSsoParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2850,6 +2850,19 @@ func NewDeleteApiV1OrganizationsOrganizationIDSsoRequest(server string, organiza
 	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, params.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
 	}
 
 	return req, nil
@@ -2937,18 +2950,18 @@ func NewPostApiV1OrganizationsOrganizationIDSsoRequestWithBody(server string, or
 }
 
 // NewPutApiV1OrganizationsOrganizationIDSsoRequest calls the generic PutApiV1OrganizationsOrganizationIDSso builder with application/json body
-func NewPutApiV1OrganizationsOrganizationIDSsoRequest(server string, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody) (*http.Request, error) {
+func NewPutApiV1OrganizationsOrganizationIDSsoRequest(server string, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(server, organizationID, "application/json", bodyReader)
+	return NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(server, organizationID, params, "application/json", bodyReader)
 }
 
 // NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody generates requests for PutApiV1OrganizationsOrganizationIDSso with any type of body
-func NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(server string, organizationID OrganizationIDParameter, contentType string, body io.Reader) (*http.Request, error) {
+func NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(server string, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2979,6 +2992,19 @@ func NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(server string, org
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, params.IfMatch)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
+	}
 
 	return req, nil
 }
@@ -3638,7 +3664,7 @@ type ClientWithResponsesInterface interface {
 	PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDRotateWithResponse(ctx context.Context, organizationID OrganizationIDParameter, serviceAccountID ServiceAccountIDParameter, reqEditors ...RequestEditorFn) (*PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDRotateResponse, error)
 
 	// DeleteApiV1OrganizationsOrganizationIDSsoWithResponse request
-	DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*DeleteApiV1OrganizationsOrganizationIDSsoResponse, error)
+	DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, params *DeleteApiV1OrganizationsOrganizationIDSsoParams, reqEditors ...RequestEditorFn) (*DeleteApiV1OrganizationsOrganizationIDSsoResponse, error)
 
 	// GetApiV1OrganizationsOrganizationIDSsoWithResponse request
 	GetApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*GetApiV1OrganizationsOrganizationIDSsoResponse, error)
@@ -3649,9 +3675,9 @@ type ClientWithResponsesInterface interface {
 	PostApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*PostApiV1OrganizationsOrganizationIDSsoResponse, error)
 
 	// PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse request with any body
-	PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error)
+	PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error)
 
-	PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error)
+	PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error)
 
 	// GetApiV1OrganizationsOrganizationIDUsersWithResponse request
 	GetApiV1OrganizationsOrganizationIDUsersWithResponse(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*GetApiV1OrganizationsOrganizationIDUsersResponse, error)
@@ -4689,9 +4715,11 @@ func (r PostApiV1OrganizationsOrganizationIDServiceaccountsServiceAccountIDRotat
 type DeleteApiV1OrganizationsOrganizationIDSsoResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON400      *externalRef0.BadRequestResponse
 	JSON401      *externalRef0.UnauthorizedResponse
 	JSON403      *externalRef0.ForbiddenResponse
 	JSON404      *externalRef0.NotFoundResponse
+	JSON409      *externalRef0.ConflictResponse
 	JSON500      *externalRef0.InternalServerErrorResponse
 }
 
@@ -4715,6 +4743,7 @@ type GetApiV1OrganizationsOrganizationIDSsoResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *OrganizationSSOResponse
+	JSON400      *externalRef0.BadRequestResponse
 	JSON401      *externalRef0.UnauthorizedResponse
 	JSON403      *externalRef0.ForbiddenResponse
 	JSON404      *externalRef0.NotFoundResponse
@@ -5548,8 +5577,8 @@ func (c *ClientWithResponses) PostApiV1OrganizationsOrganizationIDServiceaccount
 }
 
 // DeleteApiV1OrganizationsOrganizationIDSsoWithResponse request returning *DeleteApiV1OrganizationsOrganizationIDSsoResponse
-func (c *ClientWithResponses) DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	rsp, err := c.DeleteApiV1OrganizationsOrganizationIDSso(ctx, organizationID, reqEditors...)
+func (c *ClientWithResponses) DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, params *DeleteApiV1OrganizationsOrganizationIDSsoParams, reqEditors ...RequestEditorFn) (*DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
+	rsp, err := c.DeleteApiV1OrganizationsOrganizationIDSso(ctx, organizationID, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5583,16 +5612,16 @@ func (c *ClientWithResponses) PostApiV1OrganizationsOrganizationIDSsoWithRespons
 }
 
 // PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse request with arbitrary body returning *PutApiV1OrganizationsOrganizationIDSsoResponse
-func (c *ClientWithResponses) PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	rsp, err := c.PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx, organizationID, contentType, body, reqEditors...)
+func (c *ClientWithResponses) PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+	rsp, err := c.PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx, organizationID, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParsePutApiV1OrganizationsOrganizationIDSsoResponse(rsp)
 }
 
-func (c *ClientWithResponses) PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
-	rsp, err := c.PutApiV1OrganizationsOrganizationIDSso(ctx, organizationID, body, reqEditors...)
+func (c *ClientWithResponses) PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, params *PutApiV1OrganizationsOrganizationIDSsoParams, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+	rsp, err := c.PutApiV1OrganizationsOrganizationIDSso(ctx, organizationID, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -7781,6 +7810,13 @@ func ParseDeleteApiV1OrganizationsOrganizationIDSsoResponse(rsp *http.Response) 
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest externalRef0.BadRequestResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest externalRef0.UnauthorizedResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -7801,6 +7837,13 @@ func ParseDeleteApiV1OrganizationsOrganizationIDSsoResponse(rsp *http.Response) 
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest externalRef0.ConflictResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest externalRef0.InternalServerErrorResponse
@@ -7834,6 +7877,13 @@ func ParseGetApiV1OrganizationsOrganizationIDSsoResponse(rsp *http.Response) (*G
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest externalRef0.BadRequestResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest externalRef0.UnauthorizedResponse

@@ -193,16 +193,30 @@ A missing contextual label is therefore not just untidy metadata. It breaks the 
 
 ## `OrganizationSSO`
 
-`OrganizationSSO` holds the SSO configuration of an organization. It lives in the
-organization namespace, like `OrganizationUser`. Its name is a UUIDv5 of the organization ID,
-so an organization has at most one. No controller in this repository reconciles it. Its
-status is empty and it implements no status condition helpers, so its provisioning status
-reads as `provisioned`. Deleting the organization deletes its namespace and the record with
-it.
+`OrganizationSSO` holds the SSO configuration of an organization. It lives in
+the organization namespace, like `OrganizationUser`. Its name is a UUIDv5 of
+the organization ID, so an organization has at most one. No controller in this
+repository reconciles it. Its status is empty and it implements no status
+condition helpers. So its provisioning status reads `provisioned`, or
+`deprovisioning` while it carries a deletion timestamp. Only a finalizer that
+another party adds can keep it in that state. Deleting the organization
+deletes its namespace and the record with it.
 
-Its spec fields and its state enum (`none`, `trial`, `enabled`, `enforced`) are a contract
-with uni-auth0, which reads the CRD directly. The provider Pact verification does not cover
-that path. Change the fields only by expand, migrate and contract.
+Only identity writes the kind, through its API. A CEL rule on the spec refuses
+a state other than `none` without a `connectionID`, the same rule that the API
+applies.
+
+uni-auth0 is the intended reader. It will read the kind directly from the
+Kubernetes API. The platform rule says that a service never reads the CRDs of
+another service. This kind is an intended exception to that rule. The
+exception covers only this kind. uni-auth0 already reads the `User`,
+`Organization` and `OrganizationUser` kinds of identity in the same way. It
+holds no identity system account.
+
+The spec fields and the state enum (`none`, `trial`, `enabled`, `enforced`)
+are a contract with that reader. The provider Pact verification does not cover
+that path. When that reader exists, change the fields only by expand, migrate
+and contract.
 
 ## Caveats
 

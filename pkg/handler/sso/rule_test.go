@@ -196,8 +196,9 @@ func TestValidateDefaultGroupRolesSeededRoles(t *testing.T) {
 		require.NoError(t, sso.ValidateDefaultGroupRoles([]unikornv1.Role{role(key)}), key)
 	}
 
-	// The join adds an SSO user to the default group with the authority of the
-	// organization service, and accepts exactly the groups that pass this rule.
+	// The intended org-service join will add an SSO user to the default group
+	// with the authority of org-service, and will accept exactly the groups
+	// that pass this rule.
 	// The seeded user role writes on region, storage, kubernetes and compute,
 	// so the join cannot grant it, and the SSO write refuses it.
 	for _, key := range []string{"user", "project-administrator", "administrator"} {

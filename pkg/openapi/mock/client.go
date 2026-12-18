@@ -162,10 +162,10 @@ func (mr *MockClientWithResponsesInterfaceMockRecorder) DeleteApiV1Organizations
 }
 
 // DeleteApiV1OrganizationsOrganizationIDSsoWithResponse mocks base method.
-func (m *MockClientWithResponsesInterface) DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(arg0 context.Context, arg1 ids.OrganizationID, arg2 ...openapi.RequestEditorFn) (*openapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
+func (m *MockClientWithResponsesInterface) DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(arg0 context.Context, arg1 ids.OrganizationID, arg2 *openapi.DeleteApiV1OrganizationsOrganizationIDSsoParams, arg3 ...openapi.RequestEditorFn) (*openapi.DeleteApiV1OrganizationsOrganizationIDSsoResponse, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{arg0, arg1}
-	for _, a := range arg2 {
+	varargs := []any{arg0, arg1, arg2}
+	for _, a := range arg3 {
 		varargs = append(varargs, a)
 	}
 	ret := m.ctrl.Call(m, "DeleteApiV1OrganizationsOrganizationIDSsoWithResponse", varargs...)
@@ -175,9 +175,9 @@ func (m *MockClientWithResponsesInterface) DeleteApiV1OrganizationsOrganizationI
 }
 
 // DeleteApiV1OrganizationsOrganizationIDSsoWithResponse indicates an expected call of DeleteApiV1OrganizationsOrganizationIDSsoWithResponse.
-func (mr *MockClientWithResponsesInterfaceMockRecorder) DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(arg0, arg1 any, arg2 ...any) *gomock.Call {
+func (mr *MockClientWithResponsesInterfaceMockRecorder) DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(arg0, arg1, arg2 any, arg3 ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{arg0, arg1}, arg2...)
+	varargs := append([]any{arg0, arg1, arg2}, arg3...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteApiV1OrganizationsOrganizationIDSsoWithResponse", reflect.TypeOf((*MockClientWithResponsesInterface)(nil).DeleteApiV1OrganizationsOrganizationIDSsoWithResponse), varargs...)
 }
 
@@ -1442,10 +1442,10 @@ func (mr *MockClientWithResponsesInterfaceMockRecorder) PutApiV1OrganizationsOrg
 }
 
 // PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse mocks base method.
-func (m *MockClientWithResponsesInterface) PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(arg0 context.Context, arg1 ids.OrganizationID, arg2 string, arg3 io.Reader, arg4 ...openapi.RequestEditorFn) (*openapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+func (m *MockClientWithResponsesInterface) PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(arg0 context.Context, arg1 ids.OrganizationID, arg2 *openapi.PutApiV1OrganizationsOrganizationIDSsoParams, arg3 string, arg4 io.Reader, arg5 ...openapi.RequestEditorFn) (*openapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{arg0, arg1, arg2, arg3}
-	for _, a := range arg4 {
+	varargs := []any{arg0, arg1, arg2, arg3, arg4}
+	for _, a := range arg5 {
 		varargs = append(varargs, a)
 	}
 	ret := m.ctrl.Call(m, "PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse", varargs...)
@@ -1455,17 +1455,17 @@ func (m *MockClientWithResponsesInterface) PutApiV1OrganizationsOrganizationIDSs
 }
 
 // PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse indicates an expected call of PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse.
-func (mr *MockClientWithResponsesInterfaceMockRecorder) PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(arg0, arg1, arg2, arg3 any, arg4 ...any) *gomock.Call {
+func (mr *MockClientWithResponsesInterfaceMockRecorder) PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(arg0, arg1, arg2, arg3, arg4 any, arg5 ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{arg0, arg1, arg2, arg3}, arg4...)
+	varargs := append([]any{arg0, arg1, arg2, arg3, arg4}, arg5...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse", reflect.TypeOf((*MockClientWithResponsesInterface)(nil).PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse), varargs...)
 }
 
 // PutApiV1OrganizationsOrganizationIDSsoWithResponse mocks base method.
-func (m *MockClientWithResponsesInterface) PutApiV1OrganizationsOrganizationIDSsoWithResponse(arg0 context.Context, arg1 ids.OrganizationID, arg2 openapi.OrganizationSSOWrite, arg3 ...openapi.RequestEditorFn) (*openapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+func (m *MockClientWithResponsesInterface) PutApiV1OrganizationsOrganizationIDSsoWithResponse(arg0 context.Context, arg1 ids.OrganizationID, arg2 *openapi.PutApiV1OrganizationsOrganizationIDSsoParams, arg3 openapi.OrganizationSSOWrite, arg4 ...openapi.RequestEditorFn) (*openapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{arg0, arg1, arg2}
-	for _, a := range arg3 {
+	varargs := []any{arg0, arg1, arg2, arg3}
+	for _, a := range arg4 {
 		varargs = append(varargs, a)
 	}
 	ret := m.ctrl.Call(m, "PutApiV1OrganizationsOrganizationIDSsoWithResponse", varargs...)
@@ -1475,9 +1475,9 @@ func (m *MockClientWithResponsesInterface) PutApiV1OrganizationsOrganizationIDSs
 }
 
 // PutApiV1OrganizationsOrganizationIDSsoWithResponse indicates an expected call of PutApiV1OrganizationsOrganizationIDSsoWithResponse.
-func (mr *MockClientWithResponsesInterfaceMockRecorder) PutApiV1OrganizationsOrganizationIDSsoWithResponse(arg0, arg1, arg2 any, arg3 ...any) *gomock.Call {
+func (mr *MockClientWithResponsesInterfaceMockRecorder) PutApiV1OrganizationsOrganizationIDSsoWithResponse(arg0, arg1, arg2, arg3 any, arg4 ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{arg0, arg1, arg2}, arg3...)
+	varargs := append([]any{arg0, arg1, arg2, arg3}, arg4...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutApiV1OrganizationsOrganizationIDSsoWithResponse", reflect.TypeOf((*MockClientWithResponsesInterface)(nil).PutApiV1OrganizationsOrganizationIDSsoWithResponse), varargs...)
 }
 

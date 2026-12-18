@@ -178,8 +178,10 @@ The `test/api/` suite currently covers:
 - Role discovery
 - Service account discovery
 - User discovery
-- Organization SSO record: every route refuses a direct call. In kind, a system account that
-  impersonates a user creates, reads, updates and deletes the record
+- Organization SSO record: every route refuses a direct call. In kind, a
+  system account that impersonates a user creates, reads, updates and deletes
+  the record. A write with a stale or missing entity tag is refused. The API
+  server refuses a record whose state needs a connection ID and that has none.
 - Multi-principal RBAC matrix coverage when admin and user tokens are available
 
 The RBAC matrix runs only when both `ADMIN_AUTH_TOKEN` and `USER_AUTH_TOKEN` are present. This is
@@ -196,7 +198,8 @@ the standard case for kind-generated fixtures.
 
 `hack/ci/test-values.yaml` also maps the CN `ci-sso-service` to a test role `ci-sso-service`, which
 holds the global scope `identity:organizations/sso`. The SSO integration spec issues a certificate
-with that CN and impersonates a user, as the organization service does. No other spec uses it.
+with that CN and impersonates a user, as the intended org-service caller will.
+No other spec uses it.
 
 The fixture creates:
 

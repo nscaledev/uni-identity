@@ -712,11 +712,6 @@ func (in *OrganizationSSOSpec) DeepCopyInto(out *OrganizationSSOSpec) {
 		*out = new(string)
 		**out = **in
 	}
-	if in.VerifiedDomains != nil {
-		in, out := &in.VerifiedDomains, &out.VerifiedDomains
-		*out = make([]string, len(*in))
-		copy(*out, *in)
-	}
 	return
 }
 

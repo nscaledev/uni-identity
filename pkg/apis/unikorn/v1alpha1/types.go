@@ -437,8 +437,13 @@ type OrganizationSSOList struct {
 }
 
 // OrganizationSSO records the SSO configuration of an organization.  An
-// organization has at most one, because its name derives from the organization
-// ID.  uni-auth0 reads this kind directly, so its spec is a contract with it.
+// organization has at most one, because its name derives from the
+// organization ID.  Only identity writes it, through its API.  uni-auth0 is
+// the intended reader, and will read it directly from the Kubernetes API.
+// This is an intended exception to the platform rule that a service never
+// reads the CRDs of another service, and it covers only this kind.  uni-auth0
+// already reads User, Organization and OrganizationUser in the same way.  The
+// spec is a contract with uni-auth0.
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +kubebuilder:printcolumn:name="state",type="string",JSONPath=".spec.state"
 // +kubebuilder:resource:scope=Namespaced,categories=unikorn
@@ -450,6 +455,7 @@ type OrganizationSSO struct {
 	Status            OrganizationSSOStatus `json:"status,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="self.state == 'none' || (has(self.connectionID) && size(self.connectionID) > 0)",message="connectionID is required when the state is trial, enabled or enforced"
 type OrganizationSSOSpec struct {
 	// Tags are arbitrary user data.
 	Tags unikornv1core.TagList `json:"tags,omitempty"`
@@ -463,9 +469,6 @@ type OrganizationSSOSpec struct {
 	// DefaultGroupID is the group that an SSO joiner is added to.  Absent
 	// means the joiner gets no access.
 	DefaultGroupID *string `json:"defaultGroupID,omitempty"`
-	// VerifiedDomains are the verified domains of the Auth0 connection,
-	// stored as Auth0 reports them: not lower-cased, de-duplicated or sorted.
-	VerifiedDomains []string `json:"verifiedDomains,omitempty"`
 }
 
 type OrganizationSSOStatus struct {
