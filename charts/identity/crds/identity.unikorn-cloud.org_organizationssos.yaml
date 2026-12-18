@@ -66,6 +66,15 @@ spec:
                   DefaultGroupID is the group that an SSO joiner is added to.  Absent
                   means the joiner gets no access.
                 type: string
+              sharedWithOrganizationIDs:
+                description: |-
+                  SharedWithOrganizationIDs lists the organizations that may use the
+                  connection of this record, as the consent of its owner.  It never holds
+                  the organization of the record.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               state:
                 description: State is the SSO state of the organization.
                 enum:

@@ -23,6 +23,7 @@ repository.
 - [constants](./constants/README.md)
 - [ids](./ids/README.md)
 - [principal](./principal/README.md)
+- [ssoattach](./ssoattach/README.md)
 - [userdb](./userdb/README.md)
 
 These packages define the resource model, runtime identity metadata, delegated
@@ -34,6 +35,10 @@ the organization namespace, that holds its SSO configuration. Identity writes
 it through [handler/sso](./handler/sso/README.md). The intended caller of that
 API is org-service, and the intended reader of the record is uni-auth0. The
 record goes away with the organization namespace.
+
+An owner can share its SSO connection with other organizations.
+[ssoattach](./ssoattach/README.md) holds the only implementation of the rule
+that decides which organizations a connection serves.
 
 ### Trust, Tokens, And Authorization
 

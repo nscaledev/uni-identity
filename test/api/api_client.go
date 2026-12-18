@@ -121,13 +121,12 @@ func NewAPIClientWithConfig(config *TestConfig) *APIClient {
 // ErrNoCACertificate is returned when a CA file holds no PEM certificate.
 var ErrNoCACertificate = errors.New("no certificate in CA file")
 
-// NewImpersonatingAPIClient builds a client that authenticates as a system
-// account with an mTLS client certificate and impersonates the user with the
-// given subject in the test organization, as the intended org-service caller
-// will.  It sends no bearer token: with one, the server authenticates the
-// token and not the certificate.  caCertPath names the PEM file of the ingress
-// CA; empty means the system roots.
-func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
+// NewSystemAccountAPIClient builds a client that authenticates as a system
+// account with an mTLS client certificate and calls on its own authority, with
+// no impersonation.  It sends no bearer token: with one, the server
+// authenticates the token and not the certificate.  caCertPath names the PEM
+// file of the ingress CA; empty means the system roots.
+func NewSystemAccountAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath string) (*APIClient, error) {
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{certificate},
 		MinVersion:   tls.VersionTLS12,
@@ -147,6 +146,25 @@ func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, 
 		tlsConfig.RootCAs = pool
 	}
 
+	clientConfig := *config
+	clientConfig.AuthToken = ""
+
+	client := newAPIClientWithConfig(&clientConfig, clientConfig.BaseURL)
+	client.transport = &http.Transport{TLSClientConfig: tlsConfig}
+
+	return client, nil
+}
+
+// NewImpersonatingAPIClient builds a system account client, as
+// NewSystemAccountAPIClient does, that also impersonates the user with the
+// given subject in the test organization, as the intended org-service caller
+// will.
+func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
+	client, err := NewSystemAccountAPIClient(config, certificate, caCertPath)
+	if err != nil {
+		return nil, err
+	}
+
 	data, err := json.Marshal(principal.Principal{
 		OrganizationIDs: []string{config.OrgID},
 		Type:            identityopenapi.User,
@@ -156,11 +174,6 @@ func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, 
 		return nil, fmt.Errorf("encoding principal: %w", err)
 	}
 
-	clientConfig := *config
-	clientConfig.AuthToken = ""
-
-	client := newAPIClientWithConfig(&clientConfig, clientConfig.BaseURL)
-	client.transport = &http.Transport{TLSClientConfig: tlsConfig}
 	client.impersonatedPrincipal = base64.RawURLEncoding.EncodeToString(data)
 
 	return client, nil

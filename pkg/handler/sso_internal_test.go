@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
 
 	"github.com/unikorn-cloud/core/pkg/constants"
@@ -48,6 +49,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 const (
@@ -85,6 +87,9 @@ const (
 	ssoSystemAccount
 	// ssoDirectUser is alice calling identity directly with a bearer token.
 	ssoDirectUser
+	// ssoImpersonatedServiceAccount is org-service impersonating a service
+	// account.
+	ssoImpersonatedServiceAccount
 )
 
 func ssoString(s string) *string {
@@ -152,6 +157,10 @@ func ssoContext(t *testing.T, caller ssoCaller, acl *openapi.Acl) (context.Conte
 	case ssoDirectUser:
 		ctx = authorization.NewContext(ctx, &authorization.Info{Userinfo: &openapi.Userinfo{Sub: "alice@example.com"}})
 		ctx = principal.NewContext(ctx, &principal.Principal{Type: openapi.User, Actor: "alice@example.com"})
+	case ssoImpersonatedServiceAccount:
+		ctx = authorization.NewContext(ctx, &authorization.Info{SystemAccount: true, Userinfo: &openapi.Userinfo{Sub: "org-service"}})
+		ctx = principal.NewContext(ctx, &principal.Principal{Type: openapi.Service, Actor: "robot"})
+		ctx = principal.NewImpersonateContext(ctx)
 	}
 
 	return ctx, recorder
@@ -338,6 +347,46 @@ func ssoRecord(t *testing.T, labels map[string]string) *unikornv1.OrganizationSS
 			ConnectionID: ssoString("con_1"),
 		},
 	}
+}
+
+// ssoOtherRecord is a stored record of the other organization on the
+// connection con_1, with the labels that identity sets.
+func ssoOtherRecord(state unikornv1.OrganizationSSOState) *unikornv1.OrganizationSSO {
+	return &unikornv1.OrganizationSSO{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ssoOtherOrganizationNamespace,
+			Name:      sso.Name(ids.MustParseOrganizationID(ssoOtherOrganization)),
+			Labels: map[string]string{
+				constants.NameLabel:         "sso",
+				constants.OrganizationLabel: ssoOtherOrganization,
+			},
+		},
+		Spec: unikornv1.OrganizationSSOSpec{
+			State:        state,
+			ConnectionID: ssoString("con_1"),
+		},
+	}
+}
+
+// ssoConnection reads the reach of the connection from a GET of the test
+// organization.
+func ssoConnection(t *testing.T, h *Handler) openapi.OrganizationSSOConnection {
+	t.Helper()
+
+	w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	out := ssoRead(t, w)
+	require.NotNil(t, out.Status)
+
+	return out.Status.Connection
+}
+
+// ssoServed is one served organization of the reach.
+func ssoServed(t *testing.T, organization string, state openapi.OrganizationSSOState) openapi.OrganizationSSOServedOrganization {
+	t.Helper()
+
+	return openapi.OrganizationSSOServedOrganization{Id: ssoOrganizationID(t, organization), State: state}
 }
 
 func ssoRead(t *testing.T, w *httptest.ResponseRecorder) openapi.OrganizationSSORead {
@@ -691,6 +740,218 @@ func TestSSORefusedCallerKeepsItsDecision(t *testing.T) {
 	}
 }
 
+func TestSSOGetConnection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When only the organization names the connection the GET serves the organization", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		connection := ssoConnection(t, h)
+		require.Equal(t, openapi.On, connection.State)
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, connection.Organizations)
+	})
+
+	t.Run("When a served organization label is not an organization ID the GET returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		// The records are written directly to the store, bypassing the
+		// validation of the API. The record that the GET reads loses its
+		// organization label, so the owner is another record that names the
+		// same connection, and a third record carries the invalid label.
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+
+		delete(record.Labels, constants.OrganizationLabel)
+		require.NoError(t, store.Update(t.Context(), record))
+
+		const invalid = "not-an-organization-id"
+
+		connectionID := "con_1"
+
+		owner := &unikornv1.OrganizationSSO{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ssoOtherOrganizationNamespace, Name: "owner", Labels: map[string]string{constants.OrganizationLabel: ssoOrganization}},
+			Spec: unikornv1.OrganizationSSOSpec{
+				State:                     unikornv1.OrganizationSSOStateTrial,
+				ConnectionID:              &connectionID,
+				SharedWithOrganizationIDs: []string{invalid},
+			},
+		}
+		require.NoError(t, store.Create(t.Context(), owner))
+
+		attached := &unikornv1.OrganizationSSO{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ssoIdentityNamespace, Name: "attached", Labels: map[string]string{constants.OrganizationLabel: invalid}},
+			Spec: unikornv1.OrganizationSSOSpec{
+				State:        unikornv1.OrganizationSSOStateTrial,
+				ConnectionID: &connectionID,
+			},
+		}
+		require.NoError(t, store.Create(t.Context(), attached))
+
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
+
+	for _, caller := range []struct {
+		name   string
+		caller ssoCaller
+	}{
+		{name: "a user", caller: ssoImpersonated},
+		{name: "a service account", caller: ssoImpersonatedServiceAccount},
+	} {
+		t.Run("When the GET impersonates "+caller.name+" it returns the record with no status and lists no records", func(t *testing.T) {
+			t.Parallel()
+
+			// A failing list shows that the GET does not read the
+			// records of other organizations.
+			funcs := &interceptor.Funcs{
+				List: func(ctx context.Context, cli client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*unikornv1.OrganizationSSOList); ok {
+						return errSSOStoreUnavailable
+					}
+
+					return cli.List(ctx, list, opts...)
+				},
+			}
+
+			h, _ := newSSOHandler(t, funcs, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled))...)
+
+			shared := ssoTrial("con_1")
+			shared.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+			ssoCreate(t, h, shared)
+
+			w, _ := ssoCall(t, h, caller.caller, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.NotContains(t, w.Body.String(), `"status"`)
+
+			out := ssoRead(t, w)
+			require.Nil(t, out.Status)
+			require.Equal(t, ssoString("con_1"), out.Spec.ConnectionId)
+			require.Equal(t, &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}, out.Spec.SharedWithOrganizationIDs)
+		})
+	}
+
+	t.Run("When the owner changes the consent list the next GET follows it", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled))...)
+
+		shared := ssoTrial("con_1")
+		shared.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, shared)
+
+		both := openapi.OrganizationSSOServedOrganizations{
+			ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial),
+			ssoServed(t, ssoOtherOrganization, openapi.OrganizationSSOStateEnabled),
+		}
+
+		require.Equal(t, both, ssoConnection(t, h).Organizations)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, ssoConnection(t, h).Organizations)
+
+		w, _ = ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, shared)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		require.Equal(t, both, ssoConnection(t, h).Organizations)
+	})
+
+	t.Run("When another organization names the connection without consent the GET does not serve it", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial))...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		var lines []string
+
+		logger := funcr.NewJSON(func(obj string) { lines = append(lines, obj) }, funcr.Options{})
+
+		ctx, _ := ssoContext(t, ssoSystemAccount, ssoFullACL())
+		w, r := ssoRequest(log.IntoContext(ctx, logger), t, http.MethodGet, nil)
+		h.GetApiV1OrganizationsOrganizationIDSso(w, r, ssoOrganizationID(t, ssoOrganization))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		out := ssoRead(t, w)
+		require.NotNil(t, out.Status)
+		require.Equal(t, openapi.On, out.Status.Connection.State)
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, out.Status.Connection.Organizations)
+
+		var unconsented []map[string]any
+
+		for _, line := range lines {
+			var entry map[string]any
+
+			require.NoError(t, json.Unmarshal([]byte(line), &entry))
+
+			if entry["msg"] == "SSO record names the connection of the path organization, which does not list it" {
+				unconsented = append(unconsented, entry)
+			}
+		}
+
+		require.Len(t, unconsented, 1)
+		require.EqualValues(t, 0, unconsented[0]["level"])
+		require.Equal(t, ssoOrganizationID(t, ssoOrganization).String(), unconsented[0]["pathOrganizationID"])
+		require.Equal(t, "con_1", unconsented[0]["connectionID"])
+		require.Equal(t, ssoOrganizationID(t, ssoOtherOrganization).String(), unconsented[0]["organizationID"])
+	})
+
+	t.Run("When the record has the state none the connection is off with an empty list", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial))...)
+
+		none := ssoTrial("con_1")
+		none.Spec.State = openapi.OrganizationSSOStateNone
+		none.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, none)
+
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"organizations":[]`)
+
+		connection := ssoRead(t, w).Status.Connection
+		require.Equal(t, openapi.Off, connection.State)
+		require.Empty(t, connection.Organizations)
+	})
+
+	t.Run("When a write returns the record it carries no status", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.Nil(t, ssoRead(t, w).Status)
+	})
+
+	t.Run("When the list of records fails the GET returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		funcs := &interceptor.Funcs{
+			List: func(ctx context.Context, cli client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*unikornv1.OrganizationSSOList); ok {
+					return errSSOStoreUnavailable
+				}
+
+				return cli.List(ctx, list, opts...)
+			},
+		}
+
+		h, _ := newSSOHandler(t, funcs, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
+}
+
 func TestSSOGetScopeCheckRunsBeforeGuard(t *testing.T) {
 	t.Parallel()
 
@@ -813,6 +1074,122 @@ func TestSSOCreate(t *testing.T) {
 		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
 		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
 		ssoRequireNoRecord(t, store)
+	})
+}
+
+func TestSSOSharedWith(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When the list names another organization it stores and returns it", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.Equal(t, &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}, ssoRead(t, w).Spec.SharedWithOrganizationIDs)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, []string{ssoOtherOrganization}, record.Spec.SharedWithOrganizationIDs)
+	})
+
+	t.Run("When the list is absent the read has no list", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.Nil(t, ssoRead(t, w).Spec.SharedWithOrganizationIDs)
+	})
+
+	t.Run("When a stored list entry is not an organization ID the read returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		// Only a direct write of the CRD can store such a value: the API
+		// validates the organization IDs on every write.
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+
+		record.Spec.SharedWithOrganizationIDs = []string{ssoOtherOrganization, "not-an-organization-id"}
+		require.NoError(t, store.Update(t.Context(), record))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
+
+	t.Run("When a create lists the organization of the record it refuses and stores nothing", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization), ssoOrganizationID(t, ssoOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		require.Equal(t, sso.OwnOrganizationSharedDescription, out.ErrorDescription)
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When a create lists one organization twice it refuses and stores nothing", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization), ssoOrganizationID(t, ssoOtherOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		require.Equal(t, sso.DuplicateSharedDescription, out.ErrorDescription)
+		require.NotEqual(t, sso.OwnOrganizationSharedDescription, out.ErrorDescription, "a client must tell the two refusals apart")
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When an update lists the organization of the record it refuses and keeps the stored list", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		created := ssoTrial("con_1")
+		created.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, created)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, body)
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		require.Equal(t, sso.OwnOrganizationSharedDescription, out.ErrorDescription)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, []string{ssoOtherOrganization}, record.Spec.SharedWithOrganizationIDs)
+	})
+
+	t.Run("When an update leaves the list out it removes the stored list", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		created := ssoTrial("con_1")
+		created.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, created)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Empty(t, record.Spec.SharedWithOrganizationIDs)
 	})
 }
 

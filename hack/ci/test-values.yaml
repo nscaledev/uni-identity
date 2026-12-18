@@ -3,7 +3,8 @@
 systemAccounts:
   ci-fixtures: platform-administrator
   # The SSO integration spec authenticates with this certificate CN and
-  # impersonates a user, as the intended org-service caller will.
+  # impersonates a user, as the intended org-service caller will.  It also
+  # reads the reach of the connection on its own authority.
   ci-sso-service: ci-sso-service
 additionalRoles:
   # Only the SSO integration spec uses this role, through the ci-sso-service

@@ -11,6 +11,10 @@ The intended reader of the CRD is uni-auth0, which will reconcile connections
 and auto-membership from it. Neither the org-service caller nor the uni-auth0
 reconciler of the record exists yet.
 
+A user can join through the connection of another owner. Then org-service
+will read the record of that owner. A system-account GET gives the reach of
+the connection, so org-service will not evaluate the records itself.
+
 ## Routes
 
 All four routes live on `/api/v1/organizations/{organizationID}/sso`. They are
@@ -18,7 +22,7 @@ All four routes live on `/api/v1/organizations/{organizationID}/sso`. They are
 
 | Operation | Success | Errors | Notes |
 | --- | --- | --- | --- |
-| `GET` | 200 with the record and its `ETag` | 400, 401, 403, 404, 500 | 404 when the organization does not exist, is not provisioned or has no record. The handler never returns an empty record. |
+| `GET` | 200 with the record and its `ETag`. A system-account call with no impersonation also gets `status.connection` (see [Reach Of The Connection](#reach-of-the-connection)) | 400, 401, 403, 404, 500 | 404 when the organization does not exist, is not provisioned or has no record. The handler never returns an empty record. |
 | `POST` | 201 with the record and its `ETag` | 400, 401, 403, 404, 409, 500 | 404 when the organization does not exist. 409 when it is not provisioned or a record exists. The request is checked first, so an invalid request gives 400 also when a record exists. |
 | `PUT` | 200 with the record and its new `ETag` | 400, 401, 403, 404, 409, 500 | Needs `If-Match`. The request replaces the full spec: an absent `defaultGroupId` means "no access". A request that does not match the schema gets 400 first. The other checks run in this order: 404, then 409 for the tag, then 400 for the semantic checks. |
 | `DELETE` | 200, no body | 400, 401, 403, 404, 409, 500 | Needs `If-Match`. Allowed in every state. |
@@ -55,6 +59,38 @@ carries the UID and the resource version of its read as preconditions. So a
 change between the read and the write of one request also gets 409. A delete
 in that window gets 404.
 
+### Reach Of The Connection
+
+A system-account GET with no impersonation also returns `status.connection`.
+It is the result of [`ssoattach.Evaluate`](../../ssoattach/README.md), with
+the organization of the path as the owner. The connection is the
+`connectionId` of the record.
+
+An impersonated GET returns the record without `status.connection`. It lists
+no records and does not call `Evaluate`. The reach names organizations on
+which the impersonated principal can hold no grant.
+
+- `state` is `on` or `off`.
+- `organizations` lists each served organization with the state of its own
+  record. The owner comes first. The list is empty when the state is `off`.
+
+At each system-account GET, identity lists every `OrganizationSSO` record
+through the live client. So the next GET shows a change of a consent list.
+The server ClusterRole grants `list` on the kind for this read. POST and PUT
+do not return the status.
+
+That GET logs each other organization whose record names the connection with
+a state other than `none`. It logs only those that the record of the path does
+not list. Such an organization is not served.
+
+The answer is correct only when the organization of the path is the true owner
+of the connection. The intended org-service join takes that owner from the
+metadata of the connection. A system account reads the reach on its own
+authority, as it reads the default group.
+
+A 404 on the path of the owner means that the owner has no record. The
+connection is then off for every organization.
+
 ## What Is Specific Here
 
 ### One Record Per Organization
@@ -86,6 +122,11 @@ Create and update validate the full requested spec and refuse with 400:
   without read on `identity:groups` which condition failed, or the roles or
   permissions of the group. The cause (`ErrGroupNotFound`, `ErrRoleUnresolved`
   or `ErrRoleNotReadOnly`) goes only to the server log.
+- `sharedWithOrganizationIDs` holds the organization of the record. The
+  description is `sso.OwnOrganizationSharedDescription`.
+- `sharedWithOrganizationIDs` holds one organization twice. The description
+  is `sso.DuplicateSharedDescription`. The request validator refuses two equal
+  strings first. The handler also refuses two spellings of one ID.
 
 A PUT runs these checks after the record read and the tag check. So a PUT to
 an organization with no record gets 404, also when these checks fail. A body
@@ -147,6 +188,10 @@ The caller guard (`AllowCaller`) runs after the scope check and before any looku
   must both hold the scope.
 - `GET` also admits a system-account call without impersonation, so the
   intended org-service join can read the default group on its own authority.
+- An impersonated `GET` returns the record without `status.connection`. Its
+  scope check looks at the organization of the path only. The reach would
+  show served organizations on which the impersonated principal holds no
+  grant. Only a system-account `GET` with no impersonation carries the reach.
 - Every other caller, a direct user or service account included, gets 403.
 
 A human grant takes effect only inside an impersonated system-account call.

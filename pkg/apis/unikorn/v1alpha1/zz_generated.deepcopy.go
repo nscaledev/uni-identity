@@ -712,6 +712,11 @@ func (in *OrganizationSSOSpec) DeepCopyInto(out *OrganizationSSOSpec) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.SharedWithOrganizationIDs != nil {
+		in, out := &in.SharedWithOrganizationIDs, &out.SharedWithOrganizationIDs
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	return
 }
 
