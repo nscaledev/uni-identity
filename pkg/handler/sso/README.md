@@ -183,6 +183,10 @@ The caller guard (`AllowCaller`) runs after the scope check and before any looku
   must both hold the scope.
 - `GET` also admits a system-account call without impersonation, so the
   intended org-service join can read the default group on its own authority.
+- The scope check of an impersonated `GET` looks at the organization of the
+  path only. The `GET` still returns `status.connection`, with the ID and the
+  record state of each served organization. So such a call also shows these
+  values for a served organization on which the user holds no grant.
 - Every other caller, a direct user or service account included, gets 403.
 
 A human grant takes effect only inside an impersonated system-account call.
