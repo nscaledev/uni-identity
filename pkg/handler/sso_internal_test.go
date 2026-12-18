@@ -889,6 +889,7 @@ func TestSSOSharedWith(t *testing.T) {
 		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
 		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
 		require.Equal(t, sso.DuplicateSharedDescription, out.ErrorDescription)
+		require.NotEqual(t, sso.OwnOrganizationSharedDescription, out.ErrorDescription, "a client must tell the two refusals apart")
 		ssoRequireNoRecord(t, store)
 	})
 
