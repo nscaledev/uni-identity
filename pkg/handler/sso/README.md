@@ -22,7 +22,7 @@ All four routes live on `/api/v1/organizations/{organizationID}/sso`. They are
 
 | Operation | Success | Errors | Notes |
 | --- | --- | --- | --- |
-| `GET` | 200 with the record and its `ETag` | 400, 401, 403, 404, 500 | 404 when the organization does not exist, is not provisioned or has no record. The handler never returns an empty record. |
+| `GET` | 200 with the record, its `ETag` and `status.connection` (see [Reach Of The Connection](#reach-of-the-connection)) | 400, 401, 403, 404, 500 | 404 when the organization does not exist, is not provisioned or has no record. The handler never returns an empty record. |
 | `POST` | 201 with the record and its `ETag` | 400, 401, 403, 404, 409, 500 | 404 when the organization does not exist. 409 when it is not provisioned or a record exists. The request is checked first, so an invalid request gives 400 also when a record exists. |
 | `PUT` | 200 with the record and its new `ETag` | 400, 401, 403, 404, 409, 500 | Needs `If-Match`. The request replaces the full spec: an absent `defaultGroupId` means "no access". A request that does not match the schema gets 400 first. The other checks run in this order: 404, then 409 for the tag, then 400 for the semantic checks. |
 | `DELETE` | 200, no body | 400, 401, 403, 404, 409, 500 | Needs `If-Match`. Allowed in every state. |
