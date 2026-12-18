@@ -396,6 +396,93 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				Expect(gone.JSON404.Error).To(Equal(coreopenapi.NotFound))
 			})
 
+			It("should store the consent list, refuse the organization itself or a duplicate in it, and give the reach of the connection on GET", func() {
+				organizationID, err := ids.ParseOrganizationID(config.OrgID)
+				Expect(err).NotTo(HaveOccurred())
+
+				// No organization with this ID exists: the list is consent
+				// only, and the reach serves an organization only when its
+				// own record names the connection.
+				attached, err := ids.ParseOrganizationID(uuid.NewString())
+				Expect(err).NotTo(HaveOccurred())
+
+				payload := api.NewOrganizationSSOPayload()
+				payload.Spec.SharedWithOrganizationIDs = &[]identityopenapi.OrganizationId{attached}
+
+				created := callUntil(func() (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.CreateOrganizationSSOWithResponse(ctx, config.OrgID, payload)
+				}, func(r *identityopenapi.PostApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden)
+
+				Expect(created.StatusCode()).To(Equal(http.StatusCreated), string(created.Body))
+
+				deleteSSORecordAtEnd(kube, orgNamespace)
+
+				Expect(created.JSON201).NotTo(BeNil())
+				Expect(created.JSON201.Spec.SharedWithOrganizationIDs).To(HaveValue(Equal([]identityopenapi.OrganizationId{attached})))
+				Expect(created.JSON201.Status).To(BeNil(), "a write does not return the reach")
+
+				read := callUntil(func() (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+				}, func(r *identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound)
+
+				Expect(read.StatusCode()).To(Equal(http.StatusOK), string(read.Body))
+				Expect(read.JSON200).NotTo(BeNil())
+				Expect(read.JSON200.Spec.SharedWithOrganizationIDs).To(HaveValue(Equal([]identityopenapi.OrganizationId{attached})))
+				Expect(read.JSON200.Status).NotTo(BeNil(), "a GET gives the reach of the connection")
+				Expect(read.JSON200.Status.Connection.State).To(Equal(identityopenapi.On))
+				Expect(read.JSON200.Status.Connection.Organizations).To(Equal(identityopenapi.OrganizationSSOServedOrganizations{
+					{Id: organizationID, State: identityopenapi.OrganizationSSOStateTrial},
+				}))
+
+				tag := read.HTTPResponse.Header.Get("ETag")
+
+				self := payload
+				self.Spec.SharedWithOrganizationIDs = &[]identityopenapi.OrganizationId{attached, organizationID}
+
+				refused := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, tag, self)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound, http.StatusConflict)
+
+				Expect(refused.StatusCode()).To(Equal(http.StatusBadRequest), string(refused.Body))
+				Expect(refused.JSON400).NotTo(BeNil())
+				Expect(refused.JSON400.Error).To(Equal(coreopenapi.InvalidRequest))
+
+				duplicate := payload
+				duplicate.Spec.SharedWithOrganizationIDs = &[]identityopenapi.OrganizationId{attached, attached}
+
+				duplicated := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, tag, duplicate)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound, http.StatusConflict)
+
+				Expect(duplicated.StatusCode()).To(Equal(http.StatusBadRequest), string(duplicated.Body))
+				Expect(duplicated.JSON400).NotTo(BeNil())
+				Expect(duplicated.JSON400.Error).To(Equal(coreopenapi.InvalidRequest))
+
+				off := payload
+				off.Spec.State = identityopenapi.OrganizationSSOStateNone
+
+				updated := callUntil(func() (*identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.UpdateOrganizationSSOWithResponse(ctx, config.OrgID, tag, off)
+				}, func(r *identityopenapi.PutApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound, http.StatusConflict)
+
+				Expect(updated.StatusCode()).To(Equal(http.StatusOK), string(updated.Body))
+				Expect(updated.JSON200).NotTo(BeNil())
+				Expect(updated.JSON200.Spec.State).To(Equal(identityopenapi.OrganizationSSOStateNone))
+				Expect(updated.JSON200.Status).To(BeNil(), "a write does not return the reach")
+
+				// The next GET evaluates the records again, with no other write
+				// in between.
+				reread := callUntil(func() (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return service.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+				}, func(r *identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound)
+
+				Expect(reread.StatusCode()).To(Equal(http.StatusOK), string(reread.Body))
+				Expect(reread.JSON200).NotTo(BeNil())
+				Expect(reread.JSON200.Status).NotTo(BeNil())
+				Expect(reread.JSON200.Status.Connection.State).To(Equal(identityopenapi.Off))
+				Expect(reread.JSON200.Status.Connection.Organizations).To(BeEmpty())
+			})
+
 			It("should accept tags without a name and refuse a PUT whose tag is older than the stored record", func() {
 				payload := api.NewOrganizationSSOPayload()
 				tags := coreopenapi.TagList{{Name: "suite", Value: "sso"}}
