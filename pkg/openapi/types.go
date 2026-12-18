@@ -545,8 +545,9 @@ type OrganizationSSORead struct {
 	// Status The reach of the connection of the record, with the organization of the
 	// path as its owner.  The answer is correct only when the organization of
 	// the path owns the connection: read it on the path of the owner.
-	// Identity evaluates it on the live records at each GET.  POST and PUT do
-	// not return it.
+	// Only a system-account GET with no impersonation returns it.  Identity
+	// evaluates it on the live records at each such GET.  An impersonated GET,
+	// POST and PUT do not return it.
 	// A 404 on the path of the owner means that the owner has no record:
 	// the connection is then off for every organization.
 	Status *OrganizationSSOStatus `json:"status,omitempty"`
@@ -592,8 +593,9 @@ type OrganizationSSOState string
 // OrganizationSSOStatus The reach of the connection of the record, with the organization of the
 // path as its owner.  The answer is correct only when the organization of
 // the path owns the connection: read it on the path of the owner.
-// Identity evaluates it on the live records at each GET.  POST and PUT do
-// not return it.
+// Only a system-account GET with no impersonation returns it.  Identity
+// evaluates it on the live records at each such GET.  An impersonated GET,
+// POST and PUT do not return it.
 // A 404 on the path of the owner means that the owner has no record:
 // the connection is then off for every organization.
 type OrganizationSSOStatus struct {

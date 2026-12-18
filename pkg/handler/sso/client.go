@@ -35,6 +35,7 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/handler/organizations"
 	"github.com/unikorn-cloud/identity/pkg/ids"
 	"github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/principal"
 	"github.com/unikorn-cloud/identity/pkg/ssoattach"
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -351,10 +352,12 @@ func (c *Client) get(ctx context.Context, organization *organizations.Meta) (*un
 	return result, nil
 }
 
-// Get returns the record, the reach of its connection with the organization
-// as the owner, and its entity tag.  It never returns a virtual empty record:
-// 404 means that the organization does not exist, is not provisioned or has
-// no record.
+// Get returns the record and its entity tag.  A system account GET on its own
+// authority also returns the reach of the connection with the organization as
+// the owner.  An impersonated GET does not: the reach names organizations on
+// which the impersonated principal may hold no grant.  Get never returns a
+// virtual empty record: 404 means that the organization does not exist, is
+// not provisioned or has no record.
 func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*openapi.OrganizationSSORead, string, error) {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
@@ -369,6 +372,10 @@ func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*o
 	out, tag, err := read(result)
 	if err != nil {
 		return nil, "", err
+	}
+
+	if principal.ImpersonateFromContext(ctx) {
+		return out, tag, nil
 	}
 
 	status, err := c.status(ctx, organizationID, result)

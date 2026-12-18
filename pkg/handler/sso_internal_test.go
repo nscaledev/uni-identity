@@ -87,6 +87,9 @@ const (
 	ssoSystemAccount
 	// ssoDirectUser is alice calling identity directly with a bearer token.
 	ssoDirectUser
+	// ssoImpersonatedServiceAccount is org-service impersonating a service
+	// account.
+	ssoImpersonatedServiceAccount
 )
 
 func ssoString(s string) *string {
@@ -154,6 +157,10 @@ func ssoContext(t *testing.T, caller ssoCaller, acl *openapi.Acl) (context.Conte
 	case ssoDirectUser:
 		ctx = authorization.NewContext(ctx, &authorization.Info{Userinfo: &openapi.Userinfo{Sub: "alice@example.com"}})
 		ctx = principal.NewContext(ctx, &principal.Principal{Type: openapi.User, Actor: "alice@example.com"})
+	case ssoImpersonatedServiceAccount:
+		ctx = authorization.NewContext(ctx, &authorization.Info{SystemAccount: true, Userinfo: &openapi.Userinfo{Sub: "org-service"}})
+		ctx = principal.NewContext(ctx, &principal.Principal{Type: openapi.Service, Actor: "robot"})
+		ctx = principal.NewImpersonateContext(ctx)
 	}
 
 	return ctx, recorder
@@ -786,9 +793,48 @@ func TestSSOGetConnection(t *testing.T) {
 		}
 		require.NoError(t, store.Create(t.Context(), attached))
 
-		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
 		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
 	})
+
+	for _, caller := range []struct {
+		name   string
+		caller ssoCaller
+	}{
+		{name: "a user", caller: ssoImpersonated},
+		{name: "a service account", caller: ssoImpersonatedServiceAccount},
+	} {
+		t.Run("When the GET impersonates "+caller.name+" it returns the record with no status and lists no records", func(t *testing.T) {
+			t.Parallel()
+
+			// A failing list shows that the GET does not read the
+			// records of other organizations.
+			funcs := &interceptor.Funcs{
+				List: func(ctx context.Context, cli client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*unikornv1.OrganizationSSOList); ok {
+						return errSSOStoreUnavailable
+					}
+
+					return cli.List(ctx, list, opts...)
+				},
+			}
+
+			h, _ := newSSOHandler(t, funcs, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled, "con_1"))...)
+
+			shared := ssoTrial("con_1")
+			shared.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+			ssoCreate(t, h, shared)
+
+			w, _ := ssoCall(t, h, caller.caller, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.NotContains(t, w.Body.String(), `"status"`)
+
+			out := ssoRead(t, w)
+			require.Nil(t, out.Status)
+			require.Equal(t, ssoString("con_1"), out.Spec.ConnectionId)
+			require.Equal(t, &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}, out.Spec.SharedWithOrganizationIDs)
+		})
+	}
 
 	t.Run("When the owner changes the consent list the next GET follows it", func(t *testing.T) {
 		t.Parallel()
