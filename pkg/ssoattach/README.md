@@ -41,9 +41,10 @@ The result holds three values:
 - `On` says whether the connection works.
 - `Served` holds the owner first, then each attached organization in ID order.
   Each entry carries the state of its own record.
-- `Unconsented` holds each organization whose record names the connection
-  without the consent of the owner. Such an organization is never served. The
-  caller logs it.
+- `Unconsented` holds each organization other than the owner whose record
+  names the connection with a state other than `none`. It holds only those
+  that the record of the owner does not list. Such an organization is never
+  served. The caller logs it.
 
 ## Callers
 
@@ -64,7 +65,7 @@ the Kubernetes API. The docs of
 [`pkg/apis/unikorn/v1alpha1`](../apis/unikorn/v1alpha1/README.md) state that
 exception.
 
-One check stays outside the function. org-service refuses the write of an
+One check stays outside the function. org-service will refuse the write of an
 attaching record that the record of the owner does not list. That check
 decides no reach.
 

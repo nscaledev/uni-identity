@@ -22,8 +22,8 @@ repository.
 - [apis/unikorn/v1alpha1](./apis/unikorn/v1alpha1/README.md)
 - [constants](./constants/README.md)
 - [ids](./ids/README.md)
-- [ssoattach](./ssoattach/README.md)
 - [principal](./principal/README.md)
+- [ssoattach](./ssoattach/README.md)
 - [userdb](./userdb/README.md)
 
 These packages define the resource model, runtime identity metadata, delegated

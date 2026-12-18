@@ -12,8 +12,8 @@ and auto-membership from it. Neither the org-service caller nor the uni-auth0
 reconciler of the record exists yet.
 
 A user can join through the connection of another owner. Then org-service
-reads the record of that owner. The GET gives the reach of the connection, so
-org-service does not evaluate the records itself.
+will read the record of that owner. The GET gives the reach of the connection,
+so org-service will not evaluate the records itself.
 
 ## Routes
 
@@ -74,8 +74,9 @@ client. So the next GET shows a change of a consent list. The server
 ClusterRole grants `list` on the kind for this read. POST and PUT do not
 return the status.
 
-The GET logs each organization whose record names the connection and that the
-record of the path does not list. Such an organization is not in the list.
+The GET logs each other organization whose record names the connection with
+a state other than `none`. It logs only those that the record of the path does
+not list. Such an organization is not in the list.
 
 The answer is correct only when the organization of the path is the true owner
 of the connection. The intended org-service join takes that owner from the
