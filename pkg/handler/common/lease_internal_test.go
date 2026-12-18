@@ -523,7 +523,7 @@ func TestWithOrganizationLease(t *testing.T) {
 		require.Empty(t, leases.Items)
 	})
 
-	t.Run("reports a rejection reached after the deadline as a rejection", func(t *testing.T) {
+	t.Run("reports a rejection reached after the context ended as a rejection", func(t *testing.T) {
 		t.Parallel()
 
 		fakeClient := leaseTestClient(t)
