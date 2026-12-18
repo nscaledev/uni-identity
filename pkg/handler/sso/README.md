@@ -76,7 +76,7 @@ return the status.
 
 The GET logs each other organization whose record names the connection with
 a state other than `none`. It logs only those that the record of the path does
-not list. Such an organization is not in the list.
+not list. Such an organization is not served.
 
 The answer is correct only when the organization of the path is the true owner
 of the connection. The intended org-service join takes that owner from the
