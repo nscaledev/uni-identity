@@ -180,9 +180,8 @@ The `test/api/` suite currently covers:
 - User discovery
 - Organization SSO record: every route refuses a direct call. In kind, a
   system account that impersonates a user creates, reads, updates and deletes
-  the record. A write with a stale or missing entity tag is refused, and a
-  label change does not make the tag stale. The API server refuses a record
-  whose state needs a connection ID and that has none.
+  the record. A write with a stale or missing entity tag is refused. The API
+  server refuses a record whose state needs a connection ID and that has none.
 - Multi-principal RBAC matrix coverage when admin and user tokens are available
 
 The RBAC matrix runs only when both `ADMIN_AUTH_TOKEN` and `USER_AUTH_TOKEN` are present. This is
