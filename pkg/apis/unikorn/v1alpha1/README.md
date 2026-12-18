@@ -215,7 +215,8 @@ holds no identity system account.
 
 The spec fields and the state enum (`none`, `trial`, `enabled`, `enforced`)
 are a contract with that reader. The provider Pact verification does not cover
-that path. Change the fields only by expand, migrate and contract.
+that path. When that reader exists, change the fields only by expand, migrate
+and contract.
 
 ## Caveats
 

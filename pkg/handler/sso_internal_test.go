@@ -1157,6 +1157,17 @@ func TestSSOVersion(t *testing.T) {
 		})
 	}
 
+	t.Run("When the tag is stale the conflict message says that the record changed and not that it exists", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, `"uid-1/2"`, ssoTrial("con_2"))
+		out := ssoRequireError(t, w, http.StatusConflict, coreopenapi.Conflict)
+		require.Contains(t, out.ErrorDescription, "changed since it was read")
+		require.NotContains(t, out.ErrorDescription, "already exists")
+	})
+
 	t.Run("When the record was deleted and created again after the read the DELETE returns a conflict and keeps the new record", func(t *testing.T) {
 		t.Parallel()
 
@@ -1178,6 +1189,24 @@ func TestSSOVersion(t *testing.T) {
 
 		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/3"`, nil)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When the record goes between the read and the delete the DELETE returns not found", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, &interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if err := c.Delete(ctx, obj); err != nil {
+					return err
+				}
+
+				return c.Delete(ctx, obj, opts...)
+			},
+		}, append(ssoObjects(), ssoRecord(t, "uid-1", 3, ssoLabels()))...)
+
+		w, _ := ssoCallTag(t, h, ssoImpersonated, ssoFullACL(), http.MethodDelete, ssoOrganization, `"uid-1/3"`, nil)
+		ssoRequireError(t, w, http.StatusNotFound, coreopenapi.NotFound)
 		ssoRequireNoRecord(t, store)
 	})
 
