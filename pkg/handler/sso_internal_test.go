@@ -340,6 +340,46 @@ func ssoRecord(t *testing.T, labels map[string]string) *unikornv1.OrganizationSS
 	}
 }
 
+// ssoOtherRecord is a stored record of the other organization, with the
+// labels that identity sets.
+func ssoOtherRecord(state unikornv1.OrganizationSSOState, connectionID string) *unikornv1.OrganizationSSO {
+	return &unikornv1.OrganizationSSO{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ssoOtherOrganizationNamespace,
+			Name:      sso.Name(ids.MustParseOrganizationID(ssoOtherOrganization)),
+			Labels: map[string]string{
+				constants.NameLabel:         "sso",
+				constants.OrganizationLabel: ssoOtherOrganization,
+			},
+		},
+		Spec: unikornv1.OrganizationSSOSpec{
+			State:        state,
+			ConnectionID: ssoString(connectionID),
+		},
+	}
+}
+
+// ssoConnection reads the reach of the connection from a GET of the test
+// organization.
+func ssoConnection(t *testing.T, h *Handler) openapi.OrganizationSSOConnection {
+	t.Helper()
+
+	w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	out := ssoRead(t, w)
+	require.NotNil(t, out.Status)
+
+	return out.Status.Connection
+}
+
+// ssoServed is one served organization of the reach.
+func ssoServed(t *testing.T, organization string, state openapi.OrganizationSSOState) openapi.OrganizationSSOServedOrganization {
+	t.Helper()
+
+	return openapi.OrganizationSSOServedOrganization{Id: ssoOrganizationID(t, organization), State: state}
+}
+
 func ssoRead(t *testing.T, w *httptest.ResponseRecorder) openapi.OrganizationSSORead {
 	t.Helper()
 
@@ -689,6 +729,108 @@ func TestSSORefusedCallerKeepsItsDecision(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSSOGetConnection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When only the organization names the connection the GET serves the organization", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		connection := ssoConnection(t, h)
+		require.Equal(t, openapi.On, connection.State)
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, connection.Organizations)
+	})
+
+	t.Run("When the owner changes the consent list the next GET follows it", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled, "con_1"))...)
+
+		shared := ssoTrial("con_1")
+		shared.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, shared)
+
+		both := openapi.OrganizationSSOServedOrganizations{
+			ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial),
+			ssoServed(t, ssoOtherOrganization, openapi.OrganizationSSOStateEnabled),
+		}
+
+		require.Equal(t, both, ssoConnection(t, h).Organizations)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, ssoConnection(t, h).Organizations)
+
+		w, _ = ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, shared)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		require.Equal(t, both, ssoConnection(t, h).Organizations)
+	})
+
+	t.Run("When another organization names the connection without consent the GET does not serve it", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial, "con_1"))...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		connection := ssoConnection(t, h)
+		require.Equal(t, openapi.On, connection.State)
+		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, connection.Organizations)
+	})
+
+	t.Run("When the record has the state none the connection is off with an empty list", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial, "con_1"))...)
+
+		none := ssoTrial("con_1")
+		none.Spec.State = openapi.OrganizationSSOStateNone
+		none.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, none)
+
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"organizations":[]`)
+
+		connection := ssoRead(t, w).Status.Connection
+		require.Equal(t, openapi.Off, connection.State)
+		require.Empty(t, connection.Organizations)
+	})
+
+	t.Run("When a write returns the record it carries no status", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.Nil(t, ssoRead(t, w).Status)
+	})
+
+	t.Run("When the list of records fails the GET returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		funcs := &interceptor.Funcs{
+			List: func(ctx context.Context, cli client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*unikornv1.OrganizationSSOList); ok {
+					return errSSOStoreUnavailable
+				}
+
+				return cli.List(ctx, list, opts...)
+			},
+		}
+
+		h, _ := newSSOHandler(t, funcs, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		w, _ := ssoCall(t, h, ssoSystemAccount, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
 }
 
 func TestSSOGetScopeCheckRunsBeforeGuard(t *testing.T) {

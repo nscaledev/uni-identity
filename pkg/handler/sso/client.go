@@ -35,10 +35,12 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/handler/organizations"
 	"github.com/unikorn-cloud/identity/pkg/ids"
 	"github.com/unikorn-cloud/identity/pkg/openapi"
+	"github.com/unikorn-cloud/identity/pkg/ssoattach"
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // recordName is the name label of every SSO record.
@@ -349,9 +351,10 @@ func (c *Client) get(ctx context.Context, organization *organizations.Meta) (*un
 	return result, nil
 }
 
-// Get returns the record and its entity tag.  It never returns a virtual empty
-// record: 404 means that the organization does not exist, is not provisioned
-// or has no record.
+// Get returns the record, the reach of its connection with the organization
+// as the owner, and its entity tag.  It never returns a virtual empty record:
+// 404 means that the organization does not exist, is not provisioned or has
+// no record.
 func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*openapi.OrganizationSSORead, string, error) {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
@@ -363,7 +366,68 @@ func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*o
 		return nil, "", err
 	}
 
-	return read(result)
+	out, tag, err := read(result)
+	if err != nil {
+		return nil, "", err
+	}
+
+	status, err := c.status(ctx, organizationID, result)
+	if err != nil {
+		return nil, "", err
+	}
+
+	out.Status = status
+
+	return out, tag, nil
+}
+
+// status evaluates the connection of the record with the organization of the
+// path as the owner, on every record that the live client lists now.  It logs
+// each organization whose record names the connection and that the record of
+// the path organization does not list.
+func (c *Client) status(ctx context.Context, organizationID ids.OrganizationID, record *unikornv1.OrganizationSSO) (*openapi.OrganizationSSOStatus, error) {
+	records := &unikornv1.OrganizationSSOList{}
+
+	if err := c.client.List(ctx, records); err != nil {
+		return nil, fmt.Errorf("%w: failed to list sso configurations", err)
+	}
+
+	connectionID := ""
+
+	if record.Spec.ConnectionID != nil {
+		connectionID = *record.Spec.ConnectionID
+	}
+
+	result := ssoattach.Evaluate(organizationID.String(), connectionID, records.Items)
+
+	for _, id := range result.Unconsented {
+		log.FromContext(ctx).Info("SSO record names the connection of the path organization, which does not list it", "pathOrganizationID", organizationID.String(), "connectionID", connectionID, "organizationID", id)
+	}
+
+	out := &openapi.OrganizationSSOStatus{
+		Connection: openapi.OrganizationSSOConnection{
+			State:         openapi.Off,
+			Organizations: openapi.OrganizationSSOServedOrganizations{},
+		},
+	}
+
+	if result.On {
+		out.Connection.State = openapi.On
+	}
+
+	for _, served := range result.Served {
+		id, err := ids.ParseOrganizationID(served.ID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: organization label of an sso configuration is not an organization ID", err)
+		}
+
+		out.Connection.Organizations = append(out.Connection.Organizations, openapi.OrganizationSSOServedOrganization{
+			Id:    id,
+			State: openapi.OrganizationSSOState(served.State),
+		})
+	}
+
+	return out, nil
 }
 
 // Create creates the record and returns it with its entity tag.  The checks run

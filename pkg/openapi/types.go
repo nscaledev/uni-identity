@@ -87,6 +87,12 @@ const (
 	Microsoft Oauth2ProviderType = "microsoft"
 )
 
+// Defines values for OrganizationSSOConnectionState.
+const (
+	Off OrganizationSSOConnectionState = "off"
+	On  OrganizationSSOConnectionState = "on"
+)
+
 // Defines values for OrganizationSSOState.
 const (
 	OrganizationSSOStateEnabled  OrganizationSSOState = "enabled"
@@ -512,6 +518,22 @@ type OrganizationRead struct {
 	Spec OrganizationSpec `json:"spec"`
 }
 
+// OrganizationSSOConnection The reach of the connection of the record.
+type OrganizationSSOConnection struct {
+	// Organizations The organizations that the connection serves: the owner first, then
+	// each attached organization in ID order.  Empty when the connection is
+	// off.
+	Organizations OrganizationSSOServedOrganizations `json:"organizations"`
+
+	// State Whether the connection works.  It is on while the record of its owner
+	// names it with a state other than none.
+	State OrganizationSSOConnectionState `json:"state"`
+}
+
+// OrganizationSSOConnectionState Whether the connection works.  It is on while the record of its owner
+// names it with a state other than none.
+type OrganizationSSOConnectionState string
+
 // OrganizationSSORead An SSO configuration read object.
 type OrganizationSSORead struct {
 	// Metadata Metadata required by organization scoped resource reads.
@@ -519,7 +541,30 @@ type OrganizationSSORead struct {
 
 	// Spec The SSO configuration of an organization.
 	Spec OrganizationSSOSpec `json:"spec"`
+
+	// Status The reach of the connection of the record, with the organization of the
+	// path as its owner.  The answer is correct only when the organization of
+	// the path owns the connection: read it on the path of the owner.
+	// Identity evaluates it on the live records at each GET.  POST and PUT do
+	// not return it.
+	// A 404 on the path of the owner means that the owner has no record:
+	// the connection is then off for every organization.
+	Status *OrganizationSSOStatus `json:"status,omitempty"`
 }
+
+// OrganizationSSOServedOrganization An organization that the connection serves.
+type OrganizationSSOServedOrganization struct {
+	// Id An organization ID.
+	Id OrganizationId `json:"id"`
+
+	// State The SSO state of an organization.
+	State OrganizationSSOState `json:"state"`
+}
+
+// OrganizationSSOServedOrganizations The organizations that the connection serves: the owner first, then
+// each attached organization in ID order.  Empty when the connection is
+// off.
+type OrganizationSSOServedOrganizations = []OrganizationSSOServedOrganization
 
 // OrganizationSSOSpec The SSO configuration of an organization.
 type OrganizationSSOSpec struct {
@@ -543,6 +588,18 @@ type OrganizationSSOSpec struct {
 
 // OrganizationSSOState The SSO state of an organization.
 type OrganizationSSOState string
+
+// OrganizationSSOStatus The reach of the connection of the record, with the organization of the
+// path as its owner.  The answer is correct only when the organization of
+// the path owns the connection: read it on the path of the owner.
+// Identity evaluates it on the live records at each GET.  POST and PUT do
+// not return it.
+// A 404 on the path of the owner means that the owner has no record:
+// the connection is then off for every organization.
+type OrganizationSSOStatus struct {
+	// Connection The reach of the connection of the record.
+	Connection OrganizationSSOConnection `json:"connection"`
+}
 
 // OrganizationSSOWrite An SSO configuration create or update object.
 type OrganizationSSOWrite struct {
