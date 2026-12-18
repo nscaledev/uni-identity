@@ -462,13 +462,16 @@ func TestWithOrganizationLease(t *testing.T) {
 
 		fakeClient := leaseTestClient(t)
 		reader := sdkmetric.NewManualReader()
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		// The section cuts the context off itself. A timer could end it
+		// before a slow acquisition, and the call would then never start.
+		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 
 		_, err := WithOrganizationLease(ctx, fakeClient, leaseTestNamespace, organizationA, func(ctx context.Context, lease *OrganizationLease) (struct{}, error) {
 			require.NoError(t, lease.Check(ctx))
 
 			// The API server may still commit a write the client gave up on.
+			cancel()
 			<-ctx.Done()
 
 			return struct{}{}, fmt.Errorf("create allocation: %w", ctx.Err())
@@ -524,12 +527,13 @@ func TestWithOrganizationLease(t *testing.T) {
 		t.Parallel()
 
 		fakeClient := leaseTestClient(t)
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 
 		forbidden := servererrors.HTTPForbidden("over quota")
 
 		_, err := WithOrganizationLease(ctx, fakeClient, leaseTestNamespace, organizationA, func(ctx context.Context, _ *OrganizationLease) (struct{}, error) {
+			cancel()
 			<-ctx.Done()
 
 			return struct{}{}, forbidden
@@ -662,10 +666,11 @@ func TestOrganizationLeaseMetrics(t *testing.T) {
 		t.Parallel()
 
 		reader, option := meter(t)
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 
 		_, err := WithOrganizationLease(ctx, leaseTestClient(t), leaseTestNamespace, organizationA, func(ctx context.Context, _ *OrganizationLease) (struct{}, error) {
+			cancel()
 			<-ctx.Done()
 
 			return struct{}{}, ctx.Err()
