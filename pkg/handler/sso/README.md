@@ -31,7 +31,9 @@ spec, not the whole response: the modifier fields of the read metadata can
 change while the tag stays. PUT and DELETE must send the tag of their read in
 `If-Match`.
 
-- A request with no `If-Match` gets 400 from the request validator.
+- A request with no `If-Match` gets 400 from the router, before the request
+  validator runs. The description is the router's generic "invalid path/query
+  element" and does not name the header.
 - A tag that does not name the stored record gets 409. A weak prefix (`W/`)
   is ignored. `*` names no read, so it also gets 409.
 - Every such 409 has the description `sso.ChangedDescription`. It says that
@@ -158,7 +160,7 @@ body. Get states no primary decision. For an impersonated write, the audit actor
 calling system account. In the intended use, that account is org-service.
 
 The resource ID holds for each request that reaches the handler. A request
-that the request validator refuses never reaches the handler. Its audit record
+that the router or the request validator refuses never reaches the handler. Its audit record
 carries no resource ID. An example is a PUT with no `If-Match`.
 
 ## Invariants
