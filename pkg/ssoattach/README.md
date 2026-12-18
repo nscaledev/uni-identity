@@ -60,8 +60,8 @@ set.
   that it reads.
 
 The passport and uni-auth0 do not exist in this form yet. When they do, they
-hold no second implementation of the rule. uni-auth0 reads the records from
-the Kubernetes API. The docs of
+hold no second implementation of the rule. uni-auth0 will read the records
+from the Kubernetes API. The docs of
 [`pkg/apis/unikorn/v1alpha1`](../apis/unikorn/v1alpha1/README.md) state that
 exception.
 
