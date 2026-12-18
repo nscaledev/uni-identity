@@ -747,6 +747,49 @@ func TestSSOGetConnection(t *testing.T) {
 		require.Equal(t, openapi.OrganizationSSOServedOrganizations{ssoServed(t, ssoOrganization, openapi.OrganizationSSOStateTrial)}, connection.Organizations)
 	})
 
+	t.Run("When a served organization label is not an organization ID the GET returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		// The records are written directly to the store, bypassing the
+		// validation of the API. The record that the GET reads loses its
+		// organization label, so the owner is another record that names the
+		// same connection, and a third record carries the invalid label.
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+
+		delete(record.Labels, constants.OrganizationLabel)
+		require.NoError(t, store.Update(t.Context(), record))
+
+		const invalid = "not-an-organization-id"
+
+		connectionID := "con_1"
+
+		owner := &unikornv1.OrganizationSSO{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ssoOtherOrganizationNamespace, Name: "owner", Labels: map[string]string{constants.OrganizationLabel: ssoOrganization}},
+			Spec: unikornv1.OrganizationSSOSpec{
+				State:                     unikornv1.OrganizationSSOStateTrial,
+				ConnectionID:              &connectionID,
+				SharedWithOrganizationIDs: []string{invalid},
+			},
+		}
+		require.NoError(t, store.Create(t.Context(), owner))
+
+		attached := &unikornv1.OrganizationSSO{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ssoIdentityNamespace, Name: "attached", Labels: map[string]string{constants.OrganizationLabel: invalid}},
+			Spec: unikornv1.OrganizationSSOSpec{
+				State:        unikornv1.OrganizationSSOStateTrial,
+				ConnectionID: &connectionID,
+			},
+		}
+		require.NoError(t, store.Create(t.Context(), attached))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
+
 	t.Run("When the owner changes the consent list the next GET follows it", func(t *testing.T) {
 		t.Parallel()
 
