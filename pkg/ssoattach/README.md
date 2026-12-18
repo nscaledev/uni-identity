@@ -52,7 +52,8 @@ Each caller takes the owner from a source that a writer of the records cannot
 set.
 
 - The SSO GET of identity, in [`pkg/handler/sso`](../handler/sso/README.md),
-  takes the organization of the path. This caller exists.
+  takes the organization of the path. This caller exists. Only a
+  system-account GET with no impersonation calls `Evaluate`.
 - The passport of identity will take the owner from the authn claim of the
   token. It will call `Evaluate` on the live records at each request.
 - The uni-auth0 reconciler will take the owner from the metadata of the
