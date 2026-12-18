@@ -349,9 +349,9 @@ func ssoRecord(t *testing.T, labels map[string]string) *unikornv1.OrganizationSS
 	}
 }
 
-// ssoOtherRecord is a stored record of the other organization, with the
-// labels that identity sets.
-func ssoOtherRecord(state unikornv1.OrganizationSSOState, connectionID string) *unikornv1.OrganizationSSO {
+// ssoOtherRecord is a stored record of the other organization on the
+// connection con_1, with the labels that identity sets.
+func ssoOtherRecord(state unikornv1.OrganizationSSOState) *unikornv1.OrganizationSSO {
 	return &unikornv1.OrganizationSSO{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: ssoOtherOrganizationNamespace,
@@ -363,7 +363,7 @@ func ssoOtherRecord(state unikornv1.OrganizationSSOState, connectionID string) *
 		},
 		Spec: unikornv1.OrganizationSSOSpec{
 			State:        state,
-			ConnectionID: ssoString(connectionID),
+			ConnectionID: ssoString("con_1"),
 		},
 	}
 }
@@ -819,7 +819,7 @@ func TestSSOGetConnection(t *testing.T) {
 				},
 			}
 
-			h, _ := newSSOHandler(t, funcs, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled, "con_1"))...)
+			h, _ := newSSOHandler(t, funcs, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled))...)
 
 			shared := ssoTrial("con_1")
 			shared.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
@@ -839,7 +839,7 @@ func TestSSOGetConnection(t *testing.T) {
 	t.Run("When the owner changes the consent list the next GET follows it", func(t *testing.T) {
 		t.Parallel()
 
-		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled, "con_1"))...)
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateEnabled))...)
 
 		shared := ssoTrial("con_1")
 		shared.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
@@ -866,7 +866,7 @@ func TestSSOGetConnection(t *testing.T) {
 	t.Run("When another organization names the connection without consent the GET does not serve it", func(t *testing.T) {
 		t.Parallel()
 
-		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial, "con_1"))...)
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial))...)
 		ssoCreate(t, h, ssoTrial("con_1"))
 
 		var lines []string
@@ -905,7 +905,7 @@ func TestSSOGetConnection(t *testing.T) {
 	t.Run("When the record has the state none the connection is off with an empty list", func(t *testing.T) {
 		t.Parallel()
 
-		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial, "con_1"))...)
+		h, _ := newSSOHandler(t, nil, append(ssoObjects(), ssoOtherRecord(unikornv1.OrganizationSSOStateTrial))...)
 
 		none := ssoTrial("con_1")
 		none.Spec.State = openapi.OrganizationSSOStateNone
