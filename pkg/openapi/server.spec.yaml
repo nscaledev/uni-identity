@@ -1085,9 +1085,9 @@ paths:
       GET, POST and PUT give the entity tag of the record in the ETag header.
       PUT and DELETE must send the tag of their read in If-Match.  A missing
       If-Match gives 400, where RFC 6585 gives 428.  A tag that does not name
-      the stored record gives 409, where RFC 9110 gives 412, because a write
-      that conflicts with a newer state gives 409 on every route of the
-      platform.
+      the stored record gives 409, where RFC 9110 gives 412, because the
+      platform specification asks for 409 when a write conflicts with a newer
+      state than the client read.
     parameters:
     - $ref: '#/components/parameters/organizationIDParameter'
     get:
