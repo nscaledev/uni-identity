@@ -305,7 +305,9 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 
 	Context("When a system account impersonates a user to call the SSO routes", func() {
 		Describe("Given that the user's group binds a role that holds the SSO scope", func() {
-			var service *api.APIClient
+			// service impersonates the user.  system calls with the same
+			// certificate on its own authority.
+			var service, system *api.APIClient
 
 			BeforeEach(func() {
 				if kube == nil {
@@ -335,6 +337,9 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				caCertPath := cmp.Or(os.Getenv("IDENTITY_CA_CERT"), os.Getenv("SSL_CERT_FILE"))
 
 				service, err = api.NewImpersonatingAPIClient(config, certificate, caCertPath, readUser(config.UserID).Spec.Subject)
+				Expect(err).NotTo(HaveOccurred())
+
+				system, err = api.NewSystemAccountAPIClient(config, certificate, caCertPath)
 				Expect(err).NotTo(HaveOccurred())
 			})
 
@@ -428,9 +433,18 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				Expect(read.StatusCode()).To(Equal(http.StatusOK), string(read.Body))
 				Expect(read.JSON200).NotTo(BeNil())
 				Expect(read.JSON200.Spec.SharedWithOrganizationIDs).To(HaveValue(Equal([]identityopenapi.OrganizationId{attached})))
-				Expect(read.JSON200.Status).NotTo(BeNil(), "a GET gives the reach of the connection")
-				Expect(read.JSON200.Status.Connection.State).To(Equal(identityopenapi.On))
-				Expect(read.JSON200.Status.Connection.Organizations).To(Equal(identityopenapi.OrganizationSSOServedOrganizations{
+				Expect(read.JSON200.Status).To(BeNil(), "an impersonated GET does not give the reach")
+
+				reach := callUntil(func() (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
+					return system.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+				}, func(r *identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound)
+
+				Expect(reach.StatusCode()).To(Equal(http.StatusOK), string(reach.Body))
+				Expect(reach.JSON200).NotTo(BeNil())
+				Expect(reach.JSON200.Spec.SharedWithOrganizationIDs).To(HaveValue(Equal([]identityopenapi.OrganizationId{attached})))
+				Expect(reach.JSON200.Status).NotTo(BeNil(), "a system account GET gives the reach of the connection")
+				Expect(reach.JSON200.Status.Connection.State).To(Equal(identityopenapi.On))
+				Expect(reach.JSON200.Status.Connection.Organizations).To(Equal(identityopenapi.OrganizationSSOServedOrganizations{
 					{Id: organizationID, State: identityopenapi.OrganizationSSOStateTrial},
 				}))
 
@@ -473,7 +487,7 @@ var _ = Describe("Organization SSO configuration", Serial, func() {
 				// The next GET evaluates the records again, with no other write
 				// in between.
 				reread := callUntil(func() (*identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse, error) {
-					return service.GetOrganizationSSOWithResponse(ctx, config.OrgID)
+					return system.GetOrganizationSSOWithResponse(ctx, config.OrgID)
 				}, func(r *identityopenapi.GetApiV1OrganizationsOrganizationIDSsoResponse) []byte { return r.Body }, http.StatusForbidden, http.StatusNotFound)
 
 				Expect(reread.StatusCode()).To(Equal(http.StatusOK), string(reread.Body))
