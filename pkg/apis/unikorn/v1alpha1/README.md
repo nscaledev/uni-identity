@@ -206,12 +206,22 @@ Only identity writes the kind, through its API. A CEL rule on the spec refuses
 a state other than `none` without a `connectionID`, the same rule that the API
 applies.
 
+`sharedWithOrganizationIDs` lists the organizations that may use the
+connection of the record. It is the consent of the owner. The list never
+holds the organization of the record, and the API refuses such a list with
+400. The CRD cannot check that rule, because CEL does not see the
+organization of a record.
+
 uni-auth0 is the intended reader. It will read the kind directly from the
 Kubernetes API. The platform rule says that a service never reads the CRDs of
 another service. This kind is an intended exception to that rule. The
 exception covers only this kind. uni-auth0 already reads the `User`,
 `Organization` and `OrganizationUser` kinds of identity in the same way. It
 holds no identity system account.
+
+A reader of another service decides which organizations a connection serves
+only through [`ssoattach.Evaluate`](../../../ssoattach/README.md). It never
+evaluates the spec fields for that decision itself.
 
 The spec fields and the state enum (`none`, `trial`, `enabled`, `enforced`)
 are a contract with that reader. The provider Pact verification does not cover

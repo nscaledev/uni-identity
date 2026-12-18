@@ -89,6 +89,10 @@ An organization has at most one.
 Only a system account whose role holds the SSO scope writes it, and only on
 behalf of an impersonated user. The organization service is the intended writer.
 
+An owner can share its connection with other organizations. Its record lists
+them in `sharedWithOrganizationIDs`. The GET of the record also gives the
+organizations that the connection serves.
+
 ### Roles
 
 Roles grant fine grain permissions to users that permit individual operations (create, read, update, delete) to individual API endpoints.
