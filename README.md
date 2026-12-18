@@ -334,12 +334,17 @@ scheduled when it does not.
 
 Each replica checks tokens and builds ACLs from its own informer cache, which
 a write reaches within that replica's watch lag, and caches the ACLs it builds
-for `--acl-cache-timeout` (default one minute). A change to a user's permissions
-can therefore take the watch lag plus that timeout to apply, as it does with one
-replica, and until it has, replicas may disagree: one can refuse a request that
-another still allows. A newly issued token can likewise fail its first use on
-any replica until that replica's cache has it; see
-[`pkg/oauth2`](pkg/oauth2/README.md#readers).
+for `--acl-cache-timeout` (default one minute). A request to this server that
+changes state (any method other than GET, HEAD or OPTIONS) never uses a cached
+ACL, so a change to a user's permissions applies to writes within the watch lag.
+For a request made on behalf of another principal, the organization list can be
+as old as the passport that the calling service holds. Reads can still use a cached ACL, so a change can take the watch lag plus that
+timeout to apply to them, as it does with one replica, and until it has,
+replicas may disagree: one can refuse a read that another still allows. Other
+services get their ACL from this server with a read, so their writes can still
+be authorized from an ACL cached here for up to that timeout. A newly
+issued token can likewise fail its first use on any replica until that
+replica's cache has it; see [`pkg/oauth2`](pkg/oauth2/README.md#readers).
 
 ### Installing the Management Plugin
 

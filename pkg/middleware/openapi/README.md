@@ -80,6 +80,24 @@ that keeps those two models separate while presenting handlers with one normaliz
     arithmetic above, and the hit rate is a post-deploy monitoring item.
   - A client that mints a fresh token per request misses the cache every time. That is a client-side
     anti-pattern to fix at the client, not a reason to grow the cache.
+- A request that changes state never uses a cached ACL in the instance that handles it. A cached
+  ACL can be as old as `--acl-cache-timeout`, and a grant removed in that time must not authorize a
+  write. Only GET, HEAD and OPTIONS read the cache. Any other method, including one that is not
+  known, rebuilds the ACL and stores the result. A read that starts after the write finishes, with
+  the same token and organization scope, uses that ACL. A read that was already building its own
+  ACL can store an older one after it. A failed
+  rebuild fails the request and never falls back to the cached ACL, and the old entry stays for
+  reads until it expires.
+  - With the local authorizer, the rebuild reads the informer cache, so the window for writes is the
+    watch lag. For a request made on behalf of another principal, the organization list comes from
+    the principal that the calling service passed, not from the informer. It is as old as the
+    passport that service holds.
+  - Reads keep the cache and its timeout, so a change can still take that long to reach a read.
+  - The rule applies to the cache of the middleware instance that runs it. With the remote
+    authorizer, the ACL comes from the identity API. A request for an ACL is a read, so identity can
+    answer it from its own cache. A write in a service that uses the remote authorizer can therefore
+    still be authorized from an ACL that identity cached for up to `--acl-cache-timeout`. Each such
+    write also costs one extra request to identity.
 - OpenAPI validation, authentication, principal propagation, and ACL resolution are colocated so
   handlers receive already-normalized request context.
 

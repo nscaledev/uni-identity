@@ -79,7 +79,8 @@ Optional variables for richer coverage:
   the cluster (protected roles are invisible via the API); the non-grantability test skips without
   it.
 - `ACL_CACHE_TIMEOUT` — the server's `--acl-cache-timeout` (default `1m`). Specs that revoke a
-  permission wait this long afterwards, so no replica is still serving a cached ACL that allows it.
+  permission wait this long afterwards, so no replica is still serving a cached ACL that allows it
+  to a read. A write is never served a cached ACL, so it needs only the watch lag.
 
 Notes:
 

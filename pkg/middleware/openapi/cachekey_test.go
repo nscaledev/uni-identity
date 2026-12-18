@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -303,4 +304,26 @@ func TestACLCacheKey(t *testing.T) {
 
 		require.Error(t, err)
 	})
+}
+
+// TestReadOnlyMethod pins which methods may be authorized from a cached ACL.  Only the
+// methods that cannot change state qualify.  Every other method, including one this
+// service does not know, has to get a fresh ACL, so a mistake errs towards a
+// rebuild rather than towards serving a revoked grant.
+func TestReadOnlyMethod(t *testing.T) {
+	t.Parallel()
+
+	for method, want := range map[string]bool{
+		http.MethodGet:     true,
+		http.MethodHead:    true,
+		http.MethodOptions: true,
+		http.MethodPost:    false,
+		http.MethodPut:     false,
+		http.MethodPatch:   false,
+		http.MethodDelete:  false,
+		"PROPFIND":         false,
+		"":                 false,
+	} {
+		require.Equal(t, want, readOnlyMethod(method), "method %q", method)
+	}
 }

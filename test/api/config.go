@@ -42,8 +42,9 @@ type TestConfig struct {
 	UnauthorisedOrgID    string
 	ServiceAccountToken  string
 	SubjectSuffix        string
-	// ACLCacheTimeout is how long each server replica caches an ACL, so how
-	// long a permission change can take to reach every replica.
+	// ACLCacheTimeout is how long each server replica caches an ACL for reads,
+	// so how long a permission change can take to reach every replica for a
+	// read. A write is never served a cached ACL.
 	ACLCacheTimeout time.Duration
 }
 

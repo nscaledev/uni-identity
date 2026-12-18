@@ -749,7 +749,9 @@ func (r *RBAC) processServiceAccountACL(ctx context.Context, subject, organizati
 // record. That record is a sample, not an audit trail. It fires during ACL
 // computation, so a cache hit skips it. With the default one-minute TTL it
 // fires approximately once each minute for each (token, scope), not once for
-// each use. The audit middleware (pkg/middleware/audit) records the actor,
+// each use. A request to this server that changes state builds a fresh ACL, so
+// for those it fires on every request.
+// The audit middleware (pkg/middleware/audit) records the actor,
 // verb, scope, and resource for every request. It covers all binding kinds
 // uniformly, each with its matched identity and granted role IDs. The skipped
 // count is len(authz.OrgIds),

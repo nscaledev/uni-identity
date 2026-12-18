@@ -27,6 +27,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	goerrors "errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -346,6 +347,12 @@ func getMux(t *testing.T, authorizer openapi.Authorizer, handler *handler) http.
 
 	r.Group(func(r chi.Router) {
 		r.Get("/search", http.HandlerFunc(handler.ServeHTTP))
+	})
+
+	r.Group(func(r chi.Router) {
+		r.Put("/resource", http.HandlerFunc(handler.ServeHTTP))
+		r.Patch("/resource", http.HandlerFunc(handler.ServeHTTP))
+		r.Delete("/resource", http.HandlerFunc(handler.ServeHTTP))
 	})
 
 	return r
@@ -723,6 +730,174 @@ func TestServiceToServiceImpersonatedACLsDoNotShareCacheEntriesAcrossServices(t 
 	w2 := httptest.NewRecorder()
 	m.ServeHTTP(w2, r2)
 	require.Equal(t, http.StatusOK, w2.Result().StatusCode)
+}
+
+// doAsService sends a service-to-service request through the mux and returns the response.
+func doAsService(t *testing.T, m http.Handler, method, target string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	r, err := http.NewRequestWithContext(t.Context(), method, target, nil)
+	require.NoError(t, err)
+	addCertificateHeader(t, r, true)
+	addPrincipalHeader(t, r)
+
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, r)
+
+	return w
+}
+
+// serveAsService is doAsService for a request that has to get as far as the handler.
+func serveAsService(t *testing.T, m http.Handler, method, target string) {
+	t.Helper()
+
+	require.Equal(t, http.StatusOK, doAsService(t, m, method, target).Result().StatusCode)
+}
+
+// serviceAccountCreateACL returns an ACL that holds the right to create service accounts.
+func serviceAccountCreateACL() *identityapi.Acl {
+	return &identityapi.Acl{
+		Global: &identityapi.AclEndpoints{
+			{Name: "identity:serviceaccounts", Operations: identityapi.AclOperations{identityapi.Create}},
+		},
+	}
+}
+
+// mayCreateServiceAccounts is the permission check that a handler would make with the
+// ACL that the middleware gave it.
+func mayCreateServiceAccounts(t *testing.T, h *handler) error {
+	t.Helper()
+
+	return rbac.AllowGlobalScope(rbac.NewContext(t.Context(), h.acl), "identity:serviceaccounts", identityapi.Create)
+}
+
+// TestWriteRequestsAreDecidedFromAFreshACL checks that a write is authorized from an ACL
+// that was built for that request.  A grant that is removed from a group has to stop
+// working for writes as soon as a rebuild sees the removal.  If a write could use a
+// cached ACL, a former member could
+// keep writing until the cache entry expired.  A member who still holds the grant has to
+// keep working.
+func TestWriteRequestsAreDecidedFromAFreshACL(t *testing.T) {
+	t.Parallel()
+
+	c := gomock.NewController(t)
+	defer c.Finish()
+
+	// The builds, in order: the read that fills the cache, a write while the grant is
+	// held, then two writes after it was removed.
+	authorizer := mock.NewMockAuthorizer(c)
+	gomock.InOrder(
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(serviceAccountCreateACL(), nil),
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(serviceAccountCreateACL(), nil),
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(&identityapi.Acl{}, nil),
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(&identityapi.Acl{}, nil),
+	)
+
+	h := &handler{}
+	m := getMux(t, authorizer, h)
+
+	serveAsService(t, m, http.MethodGet, authenticatedURL)
+	require.NoError(t, mayCreateServiceAccounts(t, h))
+
+	// A member who still holds the grant can write.
+	serveAsService(t, m, http.MethodPost, "/upload")
+	require.NoError(t, mayCreateServiceAccounts(t, h))
+
+	// After the grant is removed, the next write is refused, and so is a later one.
+	serveAsService(t, m, http.MethodPost, "/upload")
+	require.Error(t, mayCreateServiceAccounts(t, h))
+
+	serveAsService(t, m, http.MethodPost, "/upload")
+	require.Error(t, mayCreateServiceAccounts(t, h))
+}
+
+// TestEveryMethodThatChangesStateRebuildsTheACL checks the wiring for each such method, so
+// that a method that was left out cannot keep a revoked grant alive.
+func TestEveryMethodThatChangesStateRebuildsTheACL(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ method, target string }{
+		{http.MethodPost, "/upload"},
+		{http.MethodPut, "/resource"},
+		{http.MethodPatch, "/resource"},
+		{http.MethodDelete, "/resource"},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			t.Parallel()
+
+			c := gomock.NewController(t)
+			defer c.Finish()
+
+			// One build for the read that fills the cache, and one for the write.
+			authorizer := mock.NewMockAuthorizer(c)
+			authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Times(2).Return(&identityapi.Acl{}, nil)
+
+			m := getMux(t, authorizer, &handler{})
+
+			serveAsService(t, m, http.MethodGet, authenticatedURL)
+			serveAsService(t, m, tc.method, tc.target)
+		})
+	}
+}
+
+var errACLBuild = goerrors.New("acl build failed")
+
+// TestWriteRequestsFailWhenTheACLCannotBeRebuilt checks that a write never falls back to
+// the cached ACL when a fresh one cannot be built.
+func TestWriteRequestsFailWhenTheACLCannotBeRebuilt(t *testing.T) {
+	t.Parallel()
+
+	c := gomock.NewController(t)
+	defer c.Finish()
+
+	cached := serviceAccountCreateACL()
+
+	authorizer := mock.NewMockAuthorizer(c)
+	gomock.InOrder(
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(cached, nil),
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(nil, errACLBuild),
+	)
+
+	h := &handler{}
+	m := getMux(t, authorizer, h)
+
+	serveAsService(t, m, http.MethodGet, authenticatedURL)
+	require.Same(t, cached, h.acl)
+
+	w := doAsService(t, m, http.MethodPost, "/upload")
+	require.GreaterOrEqual(t, w.Result().StatusCode, http.StatusBadRequest)
+
+	// The handler was not reached, so it still holds the ACL from the read.
+	require.Same(t, cached, h.acl)
+}
+
+// TestWriteRequestsRefreshTheCachedACL checks that the ACL built for a write replaces the
+// cached one, so that a read that starts later uses it and not the older ACL.
+func TestWriteRequestsRefreshTheCachedACL(t *testing.T) {
+	t.Parallel()
+
+	c := gomock.NewController(t)
+	defer c.Finish()
+
+	older := serviceAccountCreateACL()
+	newer := &identityapi.Acl{}
+
+	authorizer := mock.NewMockAuthorizer(c)
+	gomock.InOrder(
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(older, nil),
+		authorizer.EXPECT().GetACL(gomock.Any(), gomock.Any()).Return(newer, nil),
+	)
+
+	h := &handler{}
+	m := getMux(t, authorizer, h)
+
+	serveAsService(t, m, http.MethodGet, authenticatedURL)
+	serveAsService(t, m, http.MethodPost, "/upload")
+
+	// Only two builds are allowed, so this read has to use the entry the write stored.
+	// The cache keeps a copy, so compare the contents and not the pointer.
+	serveAsService(t, m, http.MethodGet, authenticatedURL)
+	require.Equal(t, newer, h.acl)
 }
 
 type poisonReader struct{}
