@@ -846,6 +846,24 @@ func TestSSOSharedWith(t *testing.T) {
 		require.Nil(t, ssoRead(t, w).Spec.SharedWithOrganizationIDs)
 	})
 
+	t.Run("When a stored list entry is not an organization ID the read returns a server error", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+		ssoCreate(t, h, ssoTrial("con_1"))
+
+		// Only a direct write of the CRD can store such a value: the API
+		// validates the organization IDs on every write.
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+
+		record.Spec.SharedWithOrganizationIDs = []string{ssoOtherOrganization, "not-an-organization-id"}
+		require.NoError(t, store.Update(t.Context(), record))
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodGet, ssoOrganization, nil)
+		ssoRequireError(t, w, http.StatusInternalServerError, coreopenapi.ServerError)
+	})
+
 	t.Run("When a create lists the organization of the record it refuses and stores nothing", func(t *testing.T) {
 		t.Parallel()
 
