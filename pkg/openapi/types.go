@@ -532,6 +532,11 @@ type OrganizationSSOSpec struct {
 	// DefaultGroupId A group ID.
 	DefaultGroupId *GroupId `json:"defaultGroupId,omitempty"`
 
+	// SharedWithOrganizationIDs The organizations that may use the connection of this record, as the
+	// consent of its owner.  The list never holds the organization of the
+	// record.
+	SharedWithOrganizationIDs *[]OrganizationId `json:"sharedWithOrganizationIDs,omitempty"`
+
 	// State The SSO state of an organization.
 	State OrganizationSSOState `json:"state"`
 }

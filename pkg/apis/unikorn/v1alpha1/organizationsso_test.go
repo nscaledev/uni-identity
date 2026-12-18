@@ -90,16 +90,17 @@ func mapKeys(m map[string]any) []string {
 func TestOrganizationSSOSpecKeys(t *testing.T) {
 	t.Parallel()
 
-	expected := []string{"tags", "connectionID", "connectionName", "state", "defaultGroupID"}
+	expected := []string{"tags", "connectionID", "connectionName", "state", "defaultGroupID", "sharedWithOrganizationIDs"}
 
 	str := "value"
 
 	full := unikornv1.OrganizationSSOSpec{
-		Tags:           unikornv1core.TagList{{Name: "name", Value: "value"}},
-		ConnectionID:   &str,
-		ConnectionName: &str,
-		State:          unikornv1.OrganizationSSOStateEnabled,
-		DefaultGroupID: &str,
+		Tags:                      unikornv1core.TagList{{Name: "name", Value: "value"}},
+		ConnectionID:              &str,
+		ConnectionName:            &str,
+		State:                     unikornv1.OrganizationSSOStateEnabled,
+		DefaultGroupID:            &str,
+		SharedWithOrganizationIDs: []string{str},
 	}
 
 	require.ElementsMatch(t, expected, mapKeys(marshalKeys(t, full)))

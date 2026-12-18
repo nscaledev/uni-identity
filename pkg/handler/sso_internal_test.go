@@ -816,6 +816,103 @@ func TestSSOCreate(t *testing.T) {
 	})
 }
 
+func TestSSOSharedWith(t *testing.T) {
+	t.Parallel()
+
+	t.Run("When the list names another organization it stores and returns it", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.Equal(t, &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}, ssoRead(t, w).Spec.SharedWithOrganizationIDs)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, []string{ssoOtherOrganization}, record.Spec.SharedWithOrganizationIDs)
+	})
+
+	t.Run("When the list is absent the read has no list", func(t *testing.T) {
+		t.Parallel()
+
+		h, _ := newSSOHandler(t, nil, ssoObjects()...)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.Nil(t, ssoRead(t, w).Spec.SharedWithOrganizationIDs)
+	})
+
+	t.Run("When a create lists the organization of the record it refuses and stores nothing", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization), ssoOrganizationID(t, ssoOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		require.Equal(t, sso.OwnOrganizationSharedDescription, out.ErrorDescription)
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When a create lists one organization twice it refuses and stores nothing", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization), ssoOrganizationID(t, ssoOtherOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPost, ssoOrganization, body)
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		require.Equal(t, sso.DuplicateSharedDescription, out.ErrorDescription)
+		ssoRequireNoRecord(t, store)
+	})
+
+	t.Run("When an update lists the organization of the record it refuses and keeps the stored list", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		created := ssoTrial("con_1")
+		created.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, created)
+
+		body := ssoTrial("con_1")
+		body.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOrganization)}
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, body)
+		out := ssoRequireError(t, w, http.StatusBadRequest, coreopenapi.InvalidRequest)
+		require.Equal(t, sso.OwnOrganizationSharedDescription, out.ErrorDescription)
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Equal(t, []string{ssoOtherOrganization}, record.Spec.SharedWithOrganizationIDs)
+	})
+
+	t.Run("When an update leaves the list out it removes the stored list", func(t *testing.T) {
+		t.Parallel()
+
+		h, store := newSSOHandler(t, nil, ssoObjects()...)
+
+		created := ssoTrial("con_1")
+		created.Spec.SharedWithOrganizationIDs = &[]openapi.OrganizationId{ssoOrganizationID(t, ssoOtherOrganization)}
+		ssoCreate(t, h, created)
+
+		w, _ := ssoCall(t, h, ssoImpersonated, ssoFullACL(), http.MethodPut, ssoOrganization, ssoTrial("con_1"))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		record, err := ssoStored(t, store)
+		require.NoError(t, err)
+		require.Empty(t, record.Spec.SharedWithOrganizationIDs)
+	})
+}
+
 func TestSSODefaultGroup(t *testing.T) {
 	t.Parallel()
 

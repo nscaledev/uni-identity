@@ -103,6 +103,40 @@ func changed() *errors.Error {
 	})
 }
 
+// OwnOrganizationSharedDescription is the description of the 400 that a write
+// gets when its consent list holds the organization of the record.
+const OwnOrganizationSharedDescription = "sharedWithOrganizationIDs must not hold the organization of the record"
+
+// DuplicateSharedDescription is the description of the 400 that a write gets
+// when its consent list holds one organization twice.
+const DuplicateSharedDescription = "sharedWithOrganizationIDs must not hold an organization twice"
+
+// validateShared refuses a consent list that holds the organization of the
+// record, or one organization twice.  The request validator compares the raw
+// strings, so two spellings of one ID pass it, and the CRD set would then
+// refuse the stored list.
+func validateShared(organizationID ids.OrganizationID, shared *[]openapi.OrganizationId) error {
+	if shared == nil {
+		return nil
+	}
+
+	seen := map[ids.OrganizationID]bool{}
+
+	for _, id := range *shared {
+		if id == organizationID {
+			return errors.OAuth2InvalidRequest(OwnOrganizationSharedDescription)
+		}
+
+		if seen[id] {
+			return errors.OAuth2InvalidRequest(DuplicateSharedDescription)
+		}
+
+		seen[id] = true
+	}
+
+	return nil
+}
+
 // ETag is the entity tag of a record: its UID and its generation.  A change of
 // the spec moves the generation, and a delete and a new create give a new UID.
 // A change of labels or annotations moves neither.
@@ -162,6 +196,21 @@ func convert(in *unikornv1.OrganizationSSO) (*openapi.OrganizationSSORead, error
 		out.Spec.DefaultGroupId = &groupID
 	}
 
+	if len(in.Spec.SharedWithOrganizationIDs) > 0 {
+		shared := make([]openapi.OrganizationId, len(in.Spec.SharedWithOrganizationIDs))
+
+		for i, id := range in.Spec.SharedWithOrganizationIDs {
+			organizationID, err := ids.ParseOrganizationID(id)
+			if err != nil {
+				return nil, fmt.Errorf("%w: stored shared organization ID is not an organization ID", err)
+			}
+
+			shared[i] = organizationID
+		}
+
+		out.Spec.SharedWithOrganizationIDs = &shared
+	}
+
 	return out, nil
 }
 
@@ -193,6 +242,16 @@ func generate(ctx context.Context, organization *organizations.Meta, in *openapi
 		out.Spec.DefaultGroupID = &groupID
 	}
 
+	if in.Spec.SharedWithOrganizationIDs != nil {
+		shared := make([]string, len(*in.Spec.SharedWithOrganizationIDs))
+
+		for i, id := range *in.Spec.SharedWithOrganizationIDs {
+			shared[i] = id.String()
+		}
+
+		out.Spec.SharedWithOrganizationIDs = shared
+	}
+
 	if err := common.SetIdentityMetadataOrganizationScope(ctx, &out.ObjectMeta, organization.ID); err != nil {
 		return nil, fmt.Errorf("%w: failed to set identity metadata", err)
 	}
@@ -208,6 +267,10 @@ func (c *Client) validate(ctx context.Context, organization *organizations.Meta,
 			return errors.OAuth2InvalidRequest(fmt.Sprintf("connectionId is required when the state is %s", in.Spec.State))
 		}
 	case openapi.OrganizationSSOStateNone:
+	}
+
+	if err := validateShared(organization.ID, in.Spec.SharedWithOrganizationIDs); err != nil {
+		return err
 	}
 
 	if in.Spec.DefaultGroupId == nil {

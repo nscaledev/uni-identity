@@ -2568,6 +2568,15 @@ components:
           type: string
         defaultGroupId:
           $ref: '#/components/schemas/groupId'
+        sharedWithOrganizationIDs:
+          description: |-
+            The organizations that may use the connection of this record, as the
+            consent of its owner.  The list never holds the organization of the
+            record.
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/organizationId'
     organizationSSORead:
       description: An SSO configuration read object.
       type: object

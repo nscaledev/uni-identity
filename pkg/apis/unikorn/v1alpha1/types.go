@@ -469,6 +469,11 @@ type OrganizationSSOSpec struct {
 	// DefaultGroupID is the group that an SSO joiner is added to.  Absent
 	// means the joiner gets no access.
 	DefaultGroupID *string `json:"defaultGroupID,omitempty"`
+	// SharedWithOrganizationIDs lists the organizations that may use the
+	// connection of this record, as the consent of its owner.  It never holds
+	// the organization of the record.
+	// +listType=set
+	SharedWithOrganizationIDs []string `json:"sharedWithOrganizationIDs,omitempty"`
 }
 
 type OrganizationSSOStatus struct {
