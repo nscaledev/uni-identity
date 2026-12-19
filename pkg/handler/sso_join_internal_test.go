@@ -1079,6 +1079,13 @@ var _ = Describe("The SSO join route", func() {
 				Expect(primaries[0].ObjectName).To(BeEmpty())
 				f.requireNoUser()
 			})
+
+			It("answers 400, not 404, for a subject that is not valid and an organization that does not exist", func() {
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w, _ := joinCall(f, joinSystem, joinAllowedACL(), ssoUnknownOrganization, joinBody("not-an-address"))
+				Expect(joinRequireError(w, http.StatusBadRequest, coreopenapi.InvalidRequest).ErrorDescription).To(Equal("subject address invalid"))
+			})
 		})
 
 		Describe("Given a caller without the SSO scope", func() {
@@ -1086,6 +1093,14 @@ var _ = Describe("The SSO join route", func() {
 				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
 
 				w, _ := joinCall(f, joinSystem, ssoOtherACL(), ssoOrganization, joinBody(joinSubject))
+				joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden)
+				f.requireNoUser()
+			})
+
+			It("answers 403, not 400, for a role without the SSO scope that sends a body that does not parse", func() {
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w, _ := joinCall(f, joinSystem, ssoOtherACL(), ssoOrganization, "{")
 				joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden)
 				f.requireNoUser()
 			})
@@ -1149,6 +1164,22 @@ var _ = Describe("The SSO join route", func() {
 
 			It("refuses a system account that impersonates a service", func() {
 				w, f := call(joinImpersonatedService)
+				Expect(joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden).ErrorDescription).To(Equal(joinNoImpersonationDescription))
+				f.requireNoUser()
+			})
+
+			It("answers 403, not 400, to a refused caller that sends a subject that is not valid", func() {
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w, _ := joinCall(f, joinImpersonatedUser, joinAllowedACL(), ssoOrganization, joinBody("not-an-address"))
+				Expect(joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden).ErrorDescription).To(Equal(joinNoImpersonationDescription))
+				f.requireNoUser()
+			})
+
+			It("answers 403, not 400, to a refused caller that sends a body that does not parse", func() {
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w, _ := joinCall(f, joinImpersonatedUser, joinAllowedACL(), ssoOrganization, "{")
 				Expect(joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden).ErrorDescription).To(Equal(joinNoImpersonationDescription))
 				f.requireNoUser()
 			})

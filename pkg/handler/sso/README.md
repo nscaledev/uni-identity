@@ -5,9 +5,10 @@ record per organization.
 
 ## Intent
 
-org-service writes the record when an administrator sets up SSO or changes its state,
-and reads it when a user joins. From the CRD, uni-auth0 reconciles connections and
-auto-membership.
+org-service writes the record when an administrator sets up SSO or changes
+its state. A person can log in through the SSO connection for the first time.
+Then org-service calls the join route, and identity reads the record and adds
+the person. From the CRD, uni-auth0 reconciles connections and auto-membership.
 
 ## Routes
 

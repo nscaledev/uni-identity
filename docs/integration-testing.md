@@ -182,7 +182,8 @@ The `test/api/` suite currently covers:
   impersonates a user creates, reads, updates and deletes the record
 - Organization SSO join: in kind, a system account on its own authority, with
   no impersonation, joins a person into the default group of the record. The
-  suite also covers the refusals
+  suite also covers one refusal: a default group whose role also writes gets
+  422. The unit tests in `pkg/handler` cover the 400 and 403 refusals
 - Multi-principal RBAC matrix coverage when admin and user tokens are available
 
 The RBAC matrix runs only when both `ADMIN_AUTH_TOKEN` and `USER_AUTH_TOKEN` are present. This is
