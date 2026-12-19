@@ -460,6 +460,20 @@ func joinCreateHook(kind client.Object, hook func()) *interceptor.Funcs {
 	}
 }
 
+// joinFailMembers fails every list of OrganizationUser records, the read of
+// the member check.
+func joinFailMembers(funcs *interceptor.Funcs) *interceptor.Funcs {
+	funcs.List = func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+		if _, ok := list.(*unikornv1.OrganizationUserList); ok {
+			return errSSOStoreUnavailable
+		}
+
+		return c.List(ctx, list, opts...)
+	}
+
+	return funcs
+}
+
 var _ = Describe("The SSO join route", func() {
 	Context("When a new person joins", func() {
 		Describe("Given a valid SSO record and no User", func() {
@@ -639,6 +653,7 @@ var _ = Describe("The SSO join route", func() {
 				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
 				Expect(joinRead(w).Spec.GroupIDs).To(Equal(openapi.GroupIDs{ssoUserGroup}))
 				Expect(joinHasSubject(f.group(ssoRegionWriterGroup))).To(BeFalse())
+				Expect(f.group(ssoRegionWriterGroup).Spec.UserIDs).NotTo(ContainElement(joinMemberName()))
 			})
 
 			It("completes a join that failed before the OrganizationUser", func() {
@@ -680,6 +695,16 @@ var _ = Describe("The SSO join route", func() {
 				w := joinSend(f)
 				joinRequireError(w, http.StatusConflict, coreopenapi.Conflict)
 				Expect(f.memberList()).To(BeEmpty())
+			})
+		})
+
+		Describe("Given a membership read that fails", func() {
+			It("answers 201, because a User that the join creates gets no second member check", func() {
+				f := newJoinFixture(joinFailMembers(&interceptor.Funcs{}), nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(joinRead(w).Spec.GroupIDs).To(ConsistOf(ssoUserGroup))
 			})
 		})
 	})
@@ -811,21 +836,9 @@ var _ = Describe("The SSO join route", func() {
 		})
 
 		Describe("Given a membership read that fails", func() {
-			failMembers := func(funcs *interceptor.Funcs) *interceptor.Funcs {
-				funcs.List = func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-					if _, ok := list.(*unikornv1.OrganizationUserList); ok {
-						return errSSOStoreUnavailable
-					}
-
-					return c.List(ctx, list, opts...)
-				}
-
-				return funcs
-			}
-
 			It("answers 500 and keeps the groups of a member whose membership read fails", func() {
 				user := joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive)
-				f := newJoinFixture(failMembers(&interceptor.Funcs{}), []client.Object{user},
+				f := newJoinFixture(joinFailMembers(&interceptor.Funcs{}), []client.Object{user},
 					joinEstate(joinRecord(ssoUserGroup), user, joinMember(joinUserName(), unikornv1.UserStateActive),
 						joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
 
@@ -840,7 +853,7 @@ var _ = Describe("The SSO join route", func() {
 					Expect(f.live.Create(context.Background(), joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive))).To(Succeed())
 					f.addMember()
 				})
-				f = newJoinFixture(failMembers(funcs), nil,
+				f = newJoinFixture(joinFailMembers(funcs), nil,
 					joinEstate(joinRecord(ssoUserGroup), joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
 
 				joinRequireError(joinSend(f), http.StatusInternalServerError, coreopenapi.ServerError)
