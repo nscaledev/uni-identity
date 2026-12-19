@@ -57,9 +57,11 @@ type APIClient struct {
 	endpoints *Endpoints
 	// transport, when set, replaces http.DefaultTransport for generated calls.
 	transport http.RoundTripper
-	// impersonatedPrincipal, when set, is the encoded X-Principal header.
-	// Generated calls then also send X-Impersonate: true.
-	impersonatedPrincipal string
+	// principalHeader, when set, is the encoded X-Principal header of
+	// generated calls.
+	principalHeader string
+	// impersonate makes generated calls also send X-Impersonate: true.
+	impersonate bool
 }
 
 func tokenExchangeGrantType() string {
@@ -128,6 +130,21 @@ var ErrNoCACertificate = errors.New("no certificate in CA file")
 // not the certificate.  caCertPath names the PEM file of the ingress CA; empty
 // means the system roots.
 func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
+	return newCertificateAPIClient(config, certificate, caCertPath, subject, true)
+}
+
+// NewSystemAccountPrincipalAPIClient builds a client that authenticates as a system
+// account with an mTLS client certificate and calls on its own authority, as
+// the organization service does for the SSO join.  Its generated calls send
+// X-Principal, which names the user with the given subject in the test
+// organization, and no X-Impersonate.  caCertPath names the PEM file of the
+// ingress CA; empty means the system roots.
+func NewSystemAccountPrincipalAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string) (*APIClient, error) {
+	return newCertificateAPIClient(config, certificate, caCertPath, subject, false)
+}
+
+// newCertificateAPIClient builds the mTLS client of the two constructors above.
+func newCertificateAPIClient(config *TestConfig, certificate tls.Certificate, caCertPath, subject string, impersonate bool) (*APIClient, error) {
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{certificate},
 		MinVersion:   tls.VersionTLS12,
@@ -161,7 +178,8 @@ func NewImpersonatingAPIClient(config *TestConfig, certificate tls.Certificate, 
 
 	client := newAPIClientWithConfig(&clientConfig, clientConfig.BaseURL)
 	client.transport = &http.Transport{TLSClientConfig: tlsConfig}
-	client.impersonatedPrincipal = base64.RawURLEncoding.EncodeToString(data)
+	client.principalHeader = base64.RawURLEncoding.EncodeToString(data)
+	client.impersonate = impersonate
 
 	return client, nil
 }
@@ -196,9 +214,12 @@ func (c *APIClient) generated() (*identityopenapi.ClientWithResponses, error) {
 				req.Header.Set("Authorization", "Bearer "+authToken)
 			}
 
-			if c.impersonatedPrincipal != "" {
-				req.Header.Set(principal.Header, c.impersonatedPrincipal)
-				req.Header.Set(principal.ImpersonateHeader, "true")
+			if c.principalHeader != "" {
+				req.Header.Set(principal.Header, c.principalHeader)
+
+				if c.impersonate {
+					req.Header.Set(principal.ImpersonateHeader, "true")
+				}
 			}
 
 			return nil
@@ -366,6 +387,28 @@ func (c *APIClient) DeleteOrganizationSSOWithResponse(ctx context.Context, orgID
 	response, err := client.DeleteApiV1OrganizationsOrganizationIDSsoWithResponse(ctx, organizationID)
 	if err != nil {
 		return nil, fmt.Errorf("deleting organization sso: %w", err)
+	}
+
+	return response, nil
+}
+
+// JoinOrganizationSSOWithResponse sends the SSO join of the person with the
+// given subject and returns the typed response, so tests can assert on the
+// status code and the body.
+func (c *APIClient) JoinOrganizationSSOWithResponse(ctx context.Context, orgID, subject string) (*identityopenapi.PostApiV1OrganizationsOrganizationIDSsoJoinResponse, error) {
+	client, err := c.generated()
+	if err != nil {
+		return nil, err
+	}
+
+	organizationID, err := ids.ParseOrganizationID(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("parsing organization ID %q: %w", orgID, err)
+	}
+
+	response, err := client.PostApiV1OrganizationsOrganizationIDSsoJoinWithResponse(ctx, organizationID, identityopenapi.OrganizationSSOJoin{Subject: subject})
+	if err != nil {
+		return nil, fmt.Errorf("joining organization sso: %w", err)
 	}
 
 	return response, nil
