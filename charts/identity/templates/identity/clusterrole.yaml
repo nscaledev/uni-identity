@@ -56,13 +56,15 @@ rules:
   - create
   - delete
 # The SSO handlers get, create, patch and delete one record per organization
-# through the live client, and never list or watch it.
+# through the live client.  The GET also lists every record to evaluate the
+# reach of a connection.  Nothing watches the kind.
 - apiGroups:
   - identity.unikorn-cloud.org
   resources:
   - organizationssos
   verbs:
   - get
+  - list
   - create
   - patch
   - delete
