@@ -423,8 +423,9 @@ roles:
   # An administrator can do anything within an organization, except configure
   # its upstream identity providers or its SSO configuration. Provider writes
   # would let an organization lock its own users out of login, so they stay
-  # with the platform operator. SSO writes pass only through a system account
-  # whose role holds the SSO scope and that impersonates a user.
+  # with the platform operator. The SSO record writes pass only through a system
+  # account whose role holds the SSO scope and that impersonates a user. The join
+  # passes through that account on its own authority.
   administrator:
     description: Organization administrator
     scopes:

@@ -76,6 +76,10 @@ the group's roles in that organization. The refusal names the role. This is the 
 — the check lives in `pkg/handler/common` so both entry points share it, and a user write cannot be
 used to sidestep the group write's guard.
 
+The SSO join is the one addition with no grant check here. See
+[Join Of A New Member](#join-of-a-new-member). `pkg/handler/sso` decides that
+grant with the default-group rule, before it calls this package.
+
 The check keys on the change, not on the request: re-sending a group the user already belongs to
 confers nothing new and passes. Membership has two representations, the deprecated `UserIDs` list
 and the subject list, but `pkg/rbac` resolves a user into a group through the subject list only. A
@@ -124,6 +128,35 @@ groups that exist and asks of each whether the request names it, so an ID matchi
 no branch: without the check the caller would get a success whose body simply does not mention the
 group it asked for.
 
+### Join Of A New Member
+
+The SSO join reaches this package through three functions. They give the
+caller no create path of its own.
+
+- `CheckSubject` checks a subject and returns its folded form. The users
+  route and the join both use it.
+- `Member` reads the membership of a subject in an organization. It finds
+  the `User` through `common.GetUserBySubject`. Only `userdb.ErrUserNotFound`
+  is a cache miss. An `OrganizationUser` in any state makes a member. A nil
+  member means that the person is not a member.
+- `JoinNewMember` makes the person a member of exactly one group.
+
+`JoinNewMember` makes no grant check. The caller decides the grant. These
+rules hold for it:
+
+- The person gets both halves of the membership in the one group.
+- The person leaves every other group.
+- The group always gets a patch, also when the membership does not change.
+  So the lock on the listed group catches a change after the list.
+- A group patch that finds the group changed or gone answers 409. This
+  holds in join mode only.
+- A missing `User` is created first, active, on its deterministic name.
+- The `OrganizationUser` is created last, active. A join that fails earlier
+  grants nothing, and the caller can send it again.
+- The bool is true only when this request made the person a member. It is
+  false for a person who became a member during the request. The member and
+  its groups are then read live again.
+
 ### Read Model Aggregation
 
 The user read model is assembled from multiple sources:
@@ -163,6 +196,8 @@ every `User` from the API server.
   rules and the subject would not keep its identity there
 - adding a user to a group is a grant of that group's roles, so it is allowed only where the caller
   could grant every role the group carries; removals and user deletion are not gated
+- the SSO join is the one addition with no grant check here, because
+  `pkg/handler/sso` decides that grant with the default-group rule
 - a principal present in either membership representation is already a member, so completing the
   other half is not an addition
 - a refused membership addition applies none of the write's other additions, and on create writes
@@ -209,6 +244,8 @@ OrganizationUsers and Quotas, and is meant to run after a rollout.
   organization scope and namespace handoff used here
 - [`pkg/handler/groups`](../groups/README.md), which owns the group resources this package
   reconciles membership into, and documents the guard rails on their roles
+- [`pkg/handler/sso`](../sso/README.md), whose join calls `CheckSubject`,
+  `Member` and `JoinNewMember`
 - [`pkg/userdb`](../../userdb/README.md), which shields authn/authz consumers from the raw local
   `User` and `OrganizationUser` storage joins that this package mutates
 - [`pkg/apis/unikorn/v1alpha1`](../../apis/unikorn/v1alpha1/README.md), which defines the stored

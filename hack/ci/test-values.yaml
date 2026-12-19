@@ -2,15 +2,16 @@
 # Passed to hack/ci/install via --values.
 systemAccounts:
   ci-fixtures: platform-administrator
-  # The SSO integration spec authenticates with this certificate CN and
-  # impersonates a user, as the organization service does.
+  # The SSO integration specs authenticate with this certificate CN. One
+  # impersonates a user, as the organization service does. The join spec also
+  # calls the join on the authority of this account, with no impersonation.
   ci-sso-service: ci-sso-service
 additionalRoles:
-  # Only the SSO integration spec uses this role, through the ci-sso-service
+  # Only the SSO integration specs use this role, through the ci-sso-service
   # system account.  The impersonated ACL keeps only the global scopes of the
   # system account's role, so the scope is global.
   ci-sso-service:
-    description: Integration test system account that writes organization SSO records
+    description: Integration test system account that writes organization SSO records and calls the join on its own authority
     protected: true
     scopes:
       global:

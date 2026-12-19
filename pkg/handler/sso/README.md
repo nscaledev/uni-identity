@@ -11,8 +11,9 @@ auto-membership.
 
 ## Routes
 
-All four routes live on `/api/v1/organizations/{organizationID}/sso`. They are
-`x-hidden`: they serve org-service, not end users.
+The four record routes live on
+`/api/v1/organizations/{organizationID}/sso`. They are `x-hidden`: they serve
+org-service, not end users. The join is a fifth route, described below.
 
 | Operation | Success | Errors | Notes |
 | --- | --- | --- | --- |
@@ -23,6 +24,59 @@ All four routes live on `/api/v1/organizations/{organizationID}/sso`. They are
 
 The request carries no version. Two writes that do not overlap in the handler both
 succeed, and the later one wins, so the writer orders its own writes.
+
+### Join
+
+`POST /api/v1/organizations/{organizationID}/sso/join` adds a person who logs
+in through SSO for the first time. It is `x-hidden`, like the record routes.
+
+The request body has one field, `subject`: the email address of the person.
+The join puts the person in the default group of the record and in no other
+group. The call carries no version and no group list.
+
+The answers are:
+
+- 201 with the member: this request made the person a member.
+- 200 with the member: the person is a member already. Nothing changes.
+  Another request that wins a race for the same person also gives 200, from
+  a fresh read.
+- 400: the body is not valid, or the subject check fails. A call with the
+  impersonation signal and no actor also gets 400, from the request
+  middleware.
+- 401: the credentials are missing or not valid.
+- 403: the scope check fails, the caller is not a system account, or the call
+  carries an impersonation signal. A caller that is not a system account gets
+  the description "the SSO API admits only a system account whose role holds
+  the SSO scope".
+- 404: the organization does not exist, has no namespace yet, or has no SSO
+  record.
+- 409: the description is "a group of the organization changed during the
+  join: send the join again".
+- 422: the description is "the organization has no default group that the join
+  can grant". Every refusal of the default-group rule gives this one answer.
+- 500: a read or a write failed, or the subject matches more than one `User`.
+
+The join runs these steps in order. A refusal ends the join with no write.
+
+1. The scope check: `create` on `identity:organizations/sso`.
+2. The caller guard: a system account with no impersonation signal.
+3. The subject check, which folds the subject.
+4. The organization: 404 when it is missing or has no namespace. This runs
+   before any read of groups.
+5. The record: 404 when none exists.
+6. One live list of the groups of the organization.
+7. The member check. It reads the `User` from the cache, then makes one live
+   `Get`. Only `userdb.ErrUserNotFound` is a miss. An `OrganizationUser` in
+   any state makes a member. A member gets 200 and no write.
+8. The default group of the record, and the default-group rule on the roles
+   of the listed group object. Every refusal is the one 422.
+9. The writes. A `User` is created when none exists. The person gets both
+   halves of the membership in the default group, with a patch that is always
+   sent and locked on the listed group. The person leaves every other group.
+   The `OrganizationUser` is created last. When that create finds the record
+   already there, the join answers 200 from a fresh read.
+
+The join does not read the state or the connection of the record.
 
 ## What Is Specific Here
 
@@ -78,9 +132,12 @@ writes. Identity does not verify that check. The fix for these reads is the
 scope splits in
 [`docs/platform-reader.md`](../../../docs/platform-reader.md#follow-ups).
 
-The org-service join that adds an SSO user to the default group must use the
-same function. The join runs with the authority of org-service, so one rule
-makes the write accept exactly the groups that the join can grant.
+The rule runs at the record write, which gives 400, and at the join, which
+gives 422. Both use the same role resolution and the same function. So the
+write accepts exactly the groups that the join can grant.
+
+Each person that the join adds gets the reads of the default group. This
+includes the credential-bearing reads above.
 
 The rule runs only when the SSO record is written. Identity does not check a later role
 change on the default group, and does not re-validate on read.
@@ -97,13 +154,27 @@ The caller guard (`AllowCaller`) runs after the scope check and before any looku
   scope check enforces the role, and the guard enforces the account class.
   The intended caller is org-service, but any system account whose role holds
   the scope passes.
-- `POST`, `PUT` and `DELETE` also need `X-Impersonate: true` and a principal
+- The record writes (`POST`, `PUT` and `DELETE` on `/sso`) also need
+  `X-Impersonate: true` and a principal
   of type `user` with an actor. An impersonated service-account principal gets
   403. Identity builds the ACL of that call as the intersection of the user's
   ACL and the global grants of the system account role. The user and that role
   must both hold the scope.
-- `GET` also admits a system-account call without impersonation, so the org-service
-  join route can read the default group on its own authority.
+- `GET` admits a system account on its own authority. The join reads the
+  record inside identity.
+- The join is the one SSO write with no impersonation. It uses its own guard,
+  `AllowJoinCaller`, at the same point. The call carries `X-Principal`,
+  because the request middleware requires it of a system call. It carries no
+  impersonation signal, and a call with the signal gets 403. So that principal
+  gives no authority. It only names the creator principal of the records that
+  the join writes. The three roles stay apart. The system account
+  authenticates. The call has no delegated principal, so the intersection of
+  service authority and principal authority does not apply. The person is the
+  object of the write and has no ACL in the organization. The effective
+  authority is the calling service, and the default-group rule bounds the
+  grant. The authority to grant the group rests on the administrator check
+  that org-service runs at the record write. Identity does not verify that
+  check.
 - Every other caller, a direct user or service account included, gets 403.
 
 A human grant takes effect only inside an impersonated system-account call.
@@ -116,6 +187,12 @@ carries the same resource ID. This includes a refused create and a delete, which
 body. Get states no primary decision. For an impersonated write, the audit actor is the
 calling system account. In the intended use, that account is org-service.
 
+A join states a primary decision with the action `join` and the object
+`sso.ID`. After the subject check, the audit record gets the folded subject as
+its name. Each join writes one audit record with its status. This includes the
+join of a member, which answers 200. A join has no impersonated principal, so
+the actor of its record is the calling system account only.
+
 ## Invariants
 
 - At most one record per organization.
@@ -127,12 +204,65 @@ calling system account. In the intended use, that account is org-service.
 ## Caveats
 
 - A default group deleted after the record was written stays referenced. The org-service
-  join route falls back to "no access".
+  join answers 422 for such a record and grants nothing.
 - uni-auth0 observes every delete through its own tracking object: the record carries no
   finalizer.
+
+### Join Limits
+
+- The route does not decide which organizations a connection serves.
+  org-service owns that decision and sends the join.
+- Identity serves the join in every state of the record. A state change
+  between the read of org-service and the join does not stop the grant.
+- The join does not retry a conflict. The caller sends the join again.
+- The lock covers the group object, not its roles. A role that changes after
+  the rule ran can still reach the new member.
+- The join has no lock on the SSO record. A change of the default group of
+  the record after the join reads it can still grant the earlier group. That
+  group passed the default-group rule at the join.
+- A concurrent request of the users or groups route can change a group after
+  the list. The patch of that group then gives 409, and the join writes
+  nothing more. The join cannot stop a change after its patch.
+- Concurrent first joins into one organization patch the one default group.
+  Each request that loses the lock gets 409.
+- Each join lists the groups of the organization. Its cost grows with the
+  members of the default group.
+- An `OrganizationUser` in state pending is a member. The join answers 200
+  and does not change its state.
+- A deleted member joins again. An administrator suspends a member to keep an
+  SSO user out.
+- The join never changes the state of an existing global `User`.
+- A subject that matches more than one `User` gets 500 at each join. An
+  operator must remove the extra `User`.
+- A `User` with a random name, from an older release, only the cache finds.
+  When the cache lags, the join misses it and creates a second `User`.
+- After a 201, the organizations of a token lag the watch of the cache. An
+  ACL that identity cached for the person before the join lags up to
+  `--acl-cache-timeout` more.
+- Every member that the join adds goes into the one default group. A group
+  stores a subject entry and a user ID for each member. The `Group` type shows
+  the size: the entry has the folded address twice and the issuer URL, and the
+  user ID is a UUID. This is about 200 bytes for each member. The API server
+  refuses an object above its size limit, about 1.5 MiB in etcd by default.
+  So the default group holds some thousands of members at most. Past that
+  size, each first join answers 500.
+
+A join can fail between the patch of the default group and the create of the
+`OrganizationUser`. The group then keeps a subject entry and a user ID for a
+person with no record. The group `GET` returns that user ID. A group `PUT`
+that sends this member again gets 400. This lasts until a later join
+succeeds.
+
+That leftover entry grants nothing through tokens. Tokens read organizations
+from active `OrganizationUser` records only. An impersonated call takes its
+organization list from the `X-Principal` header of the system account
+(`getSystemAccountACL` in [`pkg/rbac`](../../rbac/rbac.go)). So the entry also
+grants nothing only while system accounts send true organization IDs. This is
+existing trust in system accounts, not new access.
 
 ## Related Documentation
 
 - [`pkg/handler`](../README.md)
 - [`pkg/apis/unikorn/v1alpha1`](../../apis/unikorn/v1alpha1/README.md)
 - [`pkg/rbac`](../../rbac/README.md)
+- [`pkg/handler/users`](../users/README.md)

@@ -126,7 +126,7 @@ record above does not classify them.
 
 | Scope | Reason |
 | --- | --- |
-| `identity:organizations/sso` | No seeded role holds it. org-service holds it through its own chart role. An operator grants it to humans through a Role CR. A call passes only from a system account whose role holds the scope, and a write also needs that system account to impersonate a user. |
+| `identity:organizations/sso` | No seeded role holds it. org-service holds it through its own chart role. An operator grants it to humans through a Role CR. A call passes only from a system account whose role holds the scope, and a write also needs that system account to impersonate a user. The join, `POST /sso/join`, is a write that passes with no impersonation. |
 
 ## Revocation
 

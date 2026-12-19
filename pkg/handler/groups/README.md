@@ -134,6 +134,14 @@ Those two paths settle every grant in a request before it writes anything, so a 
 applies none of the write; this client checks after building the required group but before the
 single patch that stores it, which comes to the same thing.
 
+The SSO join is the one membership write that does not call
+`common.AllowGroupMembershipAddition`. The caller of the join is a service
+with no ACL in the organization. The person that the join adds has no ACL
+there either. So no caller could pass the gate. The default-group rule of
+[`pkg/handler/sso`](../sso/README.md#default-group-rule) bounds the grant
+instead. The join and `resolveUser` share one lookup of a `User` by subject:
+`common.GetUserBySubject`.
+
 Removals are ungated. Taking a member out of a group takes authority away rather than handing it
 out, so a caller who could not add a member to a group may still remove one. Deleting a user or
 service account strips its memberships as cleanup, and is likewise ungated. Group DELETE takes the
@@ -198,6 +206,8 @@ would drift.
   how `pkg/rbac` resolves membership; the recorded `issuer` and the display-only `email` take no part,
   and the `id` compares in canonical form
 - removing a member from a group, and deleting a member principal, confer nothing and are not gated
+- the SSO join is the one membership write that does not call
+  `common.AllowGroupMembershipAddition`. The default-group rule bounds its grant
 - role removals and group DELETE revoke without a role check, by design
 - internal compatibility between `UserIDs` and `Subjects` should be maintained where possible
 - group membership and role/service-account ID lists are normalized to first-occurrence unique values
