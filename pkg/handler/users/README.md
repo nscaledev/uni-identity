@@ -70,11 +70,12 @@ the canonical form of the stored subject, so an entry is canonical even when its
 ### Membership Additions Are Grants
 
 Putting a user into a group hands them every role that group carries, so it is a grant and is
-checked as one: the add branch of the reconciliation refuses unless the caller could grant each of
-the group's roles in that organization. The refusal names the role. This is the same rule
-[`pkg/handler/groups`](../groups/README.md) applies to membership written through the group itself
-— the check lives in `pkg/handler/common` so both entry points share it, and a user write cannot be
-used to sidestep the group write's guard.
+checked as one. Except for the SSO join, the add branch of the reconciliation
+refuses unless the caller could grant each of the group's roles in that
+organization. The refusal names the role. This is the same rule
+[`pkg/handler/groups`](../groups/README.md) applies to membership written
+through the group itself. The check lives in `pkg/handler/common`, so both
+entry points share it. A user write cannot sidestep the group write's guard.
 
 The SSO join is the one addition with no grant check here. See
 [Join Of A New Member](#join-of-a-new-member). `pkg/handler/sso` decides that
@@ -107,7 +108,8 @@ is unguarded. Deletion is exempt for the same reason — it reconciles against a
 so it only ever removes, and a user must remain deletable even when they sit in a group nobody can
 grant the roles of.
 
-Reconciliation is validate-then-apply: every group the user would newly join is grant-checked
+Except for the SSO join, reconciliation is validate-then-apply. Every group
+the user would newly join is grant-checked
 before the first group is patched. A write that joins one group the caller may grant and another
 they may not is refused whole, leaving both untouched, rather than applying the permitted half and
 then failing. Without that, whether a partial grant landed would depend on the order the groups
@@ -148,8 +150,8 @@ rules hold for it:
 - The person leaves every other group.
 - The group always gets a patch, also when the membership does not change.
   So the lock on the listed group catches a change after the list.
-- A group patch that finds the group changed or gone answers 409. This
-  holds in join mode only.
+- A group patch that finds the group changed answers 409 in both modes. A
+  patch that finds the group gone answers 409 in join mode only.
 - A missing `User` is created first, active, on its deterministic name.
 - The `OrganizationUser` is created last, active. A join that fails earlier
   grants nothing, and the caller can send it again.
@@ -194,8 +196,10 @@ every `User` from the API server.
   carries the bare address and never matches such a record. A subject whose lower case differs from
   its A to Z fold is refused, because other systems can lower-case an address with full Unicode
   rules and the subject would not keep its identity there
-- adding a user to a group is a grant of that group's roles, so it is allowed only where the caller
-  could grant every role the group carries; removals and user deletion are not gated
+- adding a user to a group is a grant of that group's roles
+- an addition is allowed only where the caller could grant every role the
+  group carries, except in the SSO join
+- removals and user deletion are not gated
 - the SSO join is the one addition with no grant check here, because
   `pkg/handler/sso` decides that grant with the default-group rule
 - a principal present in either membership representation is already a member, so completing the

@@ -128,10 +128,6 @@ list reads them by name from it, each with one live `Get` on a miss. Both read t
 `OrganizationUser`s live, once (see [`pkg/handler/groups`](groups/README.md) and
 [`pkg/handler/users`](users/README.md)).
 
-The SSO join is a third handler that reads a `User` through the cache. It uses
-`common.GetUserBySubject`, with one live `Get` on a miss. See
-[`pkg/handler/sso`](sso/README.md).
-
 The step reads without a selector. The Quota, Allocation and Project lists come from the read
 cache with `UnsafeDisableDeepCopy`, because a direct read of every object of a kind on each
 request loads the API server. QuotaMetadata is small and is read directly:
@@ -144,6 +140,10 @@ The step groups the objects by the organization label. The cached objects come w
 and are read-only. Read quantities only with `Value()`, because `String()` and `AsDec()` write a
 cache into the receiver. The extras can briefly lag a write, but the ACL in the request context,
 not the cache, decides which rows get them.
+
+The SSO join route also reads a `User` through the cache. It uses
+`common.GetUserBySubject`, with one live `Get` on a miss. See
+[`pkg/handler/sso`](sso/README.md).
 
 Not served from the cache: `common.GetQuota` and `common.GetAllocations` run on the live client
 (every `common.New` caller passes the live client). Each is one label-selected List across all
@@ -255,7 +255,7 @@ transaction. See [`sso`](./sso/README.md).
   configuration for the built-in auth flow
 - [`sso`](./sso/README.md): organization SSO configuration, open only to a
   system account whose role holds the SSO scope. The record writes need an
-  impersonated user. The join, `POST /sso/join`, is the exception and passes
+  impersonated user. The join, `POST .../sso/join`, is the exception and passes
   on the authority of the system account
 - [`quotas`](./quotas/README.md): organization-wide capacity contract
 - [`allocations`](./allocations/README.md): consumption ledger checked against quotas

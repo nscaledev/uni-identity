@@ -2,9 +2,10 @@
 # Passed to hack/ci/install via --values.
 systemAccounts:
   ci-fixtures: platform-administrator
-  # The SSO integration specs authenticate with this certificate CN. One
-  # impersonates a user, as the organization service does. The join spec also
-  # calls the join on the authority of this account, with no impersonation.
+  # The SSO integration specs authenticate with this certificate CN. They write
+  # the record through a client that impersonates a user, as the organization
+  # service does. The join spec also calls the join on the authority of this
+  # account, with no impersonation.
   ci-sso-service: ci-sso-service
 additionalRoles:
   # Only the SSO integration specs use this role, through the ci-sso-service

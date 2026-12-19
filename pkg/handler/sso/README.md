@@ -47,7 +47,8 @@ The answers are:
 - 403: the scope check fails, the caller is not a system account, or the call
   carries an impersonation signal. A caller that is not a system account gets
   the description "the SSO API admits only a system account whose role holds
-  the SSO scope".
+  the SSO scope". The scope check runs first. A caller without the scope gets
+  the answer of that check, not this description.
 - 404: the organization does not exist, has no namespace yet, or has no SSO
   record.
 - 409: the description is "a group of the organization changed during the
@@ -139,8 +140,9 @@ write accepts exactly the groups that the join can grant.
 Each person that the join adds gets the reads of the default group. This
 includes the credential-bearing reads above.
 
-The rule runs only when the SSO record is written. Identity does not check a later role
-change on the default group, and does not re-validate on read.
+The rule runs at the record write and at each join, on the live roles.
+Identity does not re-check a member that a join added when a role of the group
+changes later. Identity does not re-validate on read.
 
 ## Trust Boundary
 
@@ -148,7 +150,9 @@ The scope is `identity:organizations/sso` with `read`, `create`, `update` and `d
 Scope matching is exact, so `identity:organizations` never covers it. No seeded role
 holds it. See [`pkg/rbac`](../../rbac/README.md).
 
-The caller guard (`AllowCaller`) runs after the scope check and before any lookup:
+Each route has a caller guard. `AllowCaller` guards the record routes, and
+`AllowJoinCaller` guards the join. A guard runs after the scope check and
+before any lookup:
 
 - Every route admits only a system account whose role holds the scope. The
   scope check enforces the role, and the guard enforces the account class.
@@ -167,7 +171,9 @@ The caller guard (`AllowCaller`) runs after the scope check and before any looku
   because the request middleware requires it of a system call. It carries no
   impersonation signal, and a call with the signal gets 403. So that principal
   gives no authority. It only names the creator principal of the records that
-  the join writes. The three roles stay apart. The system account
+  the join writes. The join keeps apart the three roles of
+  [delegated identity](../../README.md#delegated-identity): who authenticated,
+  who the work is for, and the effective authority. The system account
   authenticates. The call has no delegated principal, so the intersection of
   service authority and principal authority does not apply. The person is the
   object of the write and has no ACL in the organization. The effective
@@ -203,7 +209,7 @@ the actor of its record is the calling system account only.
 
 ## Caveats
 
-- A default group deleted after the record was written stays referenced. The org-service
+- A default group deleted after the record was written stays referenced. The
   join answers 422 for such a record and grants nothing.
 - uni-auth0 observes every delete through its own tracking object: the record carries no
   finalizer.
@@ -220,9 +226,10 @@ the actor of its record is the calling system account only.
 - The join has no lock on the SSO record. A change of the default group of
   the record after the join reads it can still grant the earlier group. That
   group passed the default-group rule at the join.
-- A concurrent request of the users or groups route can change a group after
-  the list. The patch of that group then gives 409, and the join writes
-  nothing more. The join cannot stop a change after its patch.
+- A concurrent request of the users or groups route can change the default
+  group after the list. The patch of that group then gives 409, and the join
+  writes nothing more. A change to another group does not stop the join. The
+  join cannot stop a change after its patch.
 - Concurrent first joins into one organization patch the one default group.
   Each request that loses the lock gets 409.
 - Each join lists the groups of the organization. Its cost grows with the
@@ -234,7 +241,7 @@ the actor of its record is the calling system account only.
 - The join never changes the state of an existing global `User`.
 - A subject that matches more than one `User` gets 500 at each join. An
   operator must remove the extra `User`.
-- A `User` with a random name, from an older release, only the cache finds.
+- Only the cache finds a `User` with a random name from an older release.
   When the cache lags, the join misses it and creates a second `User`.
 - After a 201, the organizations of a token lag the watch of the cache. An
   ACL that identity cached for the person before the join lags up to

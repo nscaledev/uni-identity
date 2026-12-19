@@ -126,7 +126,8 @@ Decommissioning A Service's Roles below for why that direction is not symmetric 
 Create needs no separate membership check. Every role on a new group counts as an addition and is
 already grant-checked, so the creator holds everything the new group confers.
 
-The gate applies wherever membership is written, not only through this client:
+The gate applies to every membership write except the SSO join. It does not
+stop at this client.
 [`pkg/handler/users`](../users/README.md) and
 [`pkg/handler/serviceaccounts`](../serviceaccounts/README.md) reconcile a requested `groupIDs` list
 into group membership and run the same check, from `pkg/handler/common`, on the branch that adds.
@@ -135,9 +136,10 @@ applies none of the write; this client checks after building the required group 
 single patch that stores it, which comes to the same thing.
 
 The SSO join is the one membership write that does not call
-`common.AllowGroupMembershipAddition`. The caller of the join is a service
-with no ACL in the organization. The person that the join adds has no ACL
-there either. So no caller could pass the gate. The default-group rule of
+`common.AllowGroupMembershipAddition`. The caller of the join is a service,
+and the person that the join adds has no ACL in the organization. The gate
+would test the authority of the calling service, not of an administrator of
+the organization. The default-group rule of
 [`pkg/handler/sso`](../sso/README.md#default-group-rule) bounds the grant
 instead. The join and `resolveUser` share one lookup of a `User` by subject:
 `common.GetUserBySubject`.
@@ -180,10 +182,12 @@ off as well, on every path that writes membership.
 Membership is the easier half of the job. Emptying a group of its members needs no authority over
 the roles it carries, so members can be pulled out of a group carrying a live ungrantable role at
 any point in the sequence, and the group can then be deleted outright — group DELETE is unguarded.
-Deleting the group takes the members with it, so it is only the right move when the group exists to
-carry the retiring service's roles and nothing else. What does not work while the `Role` CR is still
-installed is putting anyone *into* such a group, by any route: a decommissioning service's group
-cannot take on new members once nobody holds its permissions.
+Deleting the group takes the members with it. So it is only the right move
+when the group exists to carry the retiring service's roles and nothing else.
+While the `Role` CR is still installed, no route can put anyone *into* such
+a group. A decommissioning service's group cannot take on new members once
+nobody holds its permissions. The SSO join is the exception. It can add a
+person to a default group whose read-only roles nobody holds.
 
 ### Project Reference Cleanup
 
@@ -200,8 +204,9 @@ would drift.
 - protected roles must never be attached to a group
 - callers may only add roles they are allowed to grant in that organization; roles already on the
   group are not re-checked on subsequent writes
-- adding a member to a group is a grant of that group's roles, wherever the membership is written, so
-  it is allowed only where the caller could grant every role the group carries
+- adding a member to a group is a grant of that group's roles
+- an addition is allowed only where the caller could grant every role the
+  group carries, except in the SSO join
 - the gate treats a principal as already a member by subject `id` alone (`HasMemberByID`), mirroring
   how `pkg/rbac` resolves membership; the recorded `issuer` and the display-only `email` take no part,
   and the `id` compares in canonical form
