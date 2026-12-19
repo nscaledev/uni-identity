@@ -18,6 +18,7 @@ package sso
 
 import (
 	"context"
+	goerrors "errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -200,23 +201,41 @@ func (c *Client) validateDefaultGroup(ctx context.Context, organization *organiz
 		return fmt.Errorf("%w: failed to get default group", err)
 	}
 
+	if err := c.checkGroupRoles(ctx, &group); err != nil {
+		if refusedDefaultGroup(err) {
+			return invalidDefaultGroup(err)
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// checkGroupRoles resolves the roles of group live and runs the default-group
+// rule on them.  A refusal wraps ErrRoleUnresolved or ErrRoleNotReadOnly; any
+// other error is a failed read.  The write of the record and the join both use
+// it, so they accept exactly the same groups.
+func (c *Client) checkGroupRoles(ctx context.Context, group *unikornv1.Group) error {
 	roles := make([]unikornv1.Role, len(group.Spec.RoleIDs))
 
 	for i, roleID := range group.Spec.RoleIDs {
 		if err := c.client.Get(ctx, client.ObjectKey{Namespace: c.namespace, Name: roleID}, &roles[i]); err != nil {
 			if kerrors.IsNotFound(err) {
-				return invalidDefaultGroup(fmt.Errorf("%w: role %s: %w", ErrRoleUnresolved, roleID, err))
+				return fmt.Errorf("%w: role %s: %w", ErrRoleUnresolved, roleID, err)
 			}
 
 			return fmt.Errorf("%w: failed to get default group role", err)
 		}
 	}
 
-	if err := ValidateDefaultGroupRoles(roles); err != nil {
-		return invalidDefaultGroup(err)
-	}
+	return ValidateDefaultGroupRoles(roles)
+}
 
-	return nil
+// refusedDefaultGroup reports an error that is a refusal of the default-group
+// rule, not a failed read.
+func refusedDefaultGroup(err error) bool {
+	return goerrors.Is(err, ErrGroupNotFound) || goerrors.Is(err, ErrRoleUnresolved) || goerrors.Is(err, ErrRoleNotReadOnly) || goerrors.Is(err, ErrNoDefaultGroup)
 }
 
 func (c *Client) organization(ctx context.Context, organizationID ids.OrganizationID) (*organizations.Meta, error) {

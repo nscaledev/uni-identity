@@ -55,7 +55,7 @@ Redirect to `test/.env`. The Ginkgo e2e suite reads this file via `viper`.
 | File | Purpose |
 |------|---------|
 | `kind-config.yaml` | KinD cluster config (ingress-ready node label) |
-| `test-values.yaml` | Helm value overrides for CI: pre-configures the `ci-fixtures` system account, and the `ci-sso-service` system account with its role for the SSO integration spec |
+| `test-values.yaml` | Helm value overrides for CI: pre-configures the `ci-fixtures` system account, and the `ci-sso-service` system account with its role for the SSO integration specs. The join spec also calls the join on the authority of the `ci-sso-service` account, with no impersonation |
 | `test-values-runtime-schema-validation-off.yaml` | Extra Helm values for the second CI integration run. Turns response-body validation off, as in production |
 | `load-kind-config.yaml`, `load-audit-policy.yaml` | Load Test only: `kind-config.yaml` plus the kube-apiserver audit log, limited to identity's server ServiceAccount |
 | `load-values.yaml` | Load Test only: trusts the load test's stand-in identity provider, keeps the default ACL cache timeout and lowers the server's CPU request so a rolling restart fits |

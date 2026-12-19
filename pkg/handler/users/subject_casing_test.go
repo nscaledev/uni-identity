@@ -374,3 +374,33 @@ func TestClient_CreateRefusesANonASCIICapitalBeforeAnyCall(t *testing.T) {
 	}, "the refusal must come before any call to the Kubernetes client")
 	require.True(t, errors.IsBadRequest(err), "got %v", err)
 }
+
+// TestCheckSubject pins the checks and their order: surrounding space is
+// allowed, a subject that is not a bare address is refused before the
+// non-ASCII check, and the result is the folded subject.
+func TestCheckSubject(t *testing.T) {
+	t.Parallel()
+
+	t.Run("accepts surrounding space", func(t *testing.T) {
+		t.Parallel()
+
+		subject, err := users.CheckSubject("  bob@example.com ")
+		require.NoError(t, err)
+		assert.Equal(t, "bob@example.com", subject)
+	})
+
+	t.Run("refuses a non-ASCII capital", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := users.CheckSubject("\u212aelly@example.com")
+		require.EqualError(t, err, "subject address has a non-ASCII capital letter")
+		require.True(t, errors.IsBadRequest(err), "got %v", err)
+	})
+
+	t.Run("reports an invalid address before a non-ASCII capital", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := users.CheckSubject("\u212aelly <kelly@example.com>")
+		require.EqualError(t, err, "subject address invalid")
+	})
+}

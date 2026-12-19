@@ -41,6 +41,7 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -79,6 +80,7 @@ var (
 	errListOrganizationUsers  = goerrors.New("list organization users")
 	errCreateOrganizationUser = goerrors.New("create organization user")
 	errUnexpectedGroupReload  = goerrors.New("unexpected group reload")
+	errGroupPatch             = goerrors.New("group patch")
 )
 
 func newContext(t *testing.T) context.Context {
@@ -681,6 +683,59 @@ func TestClient_Update(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.Equal(t, openapi.GroupIDs{groupAlphaID}, result.Spec.GroupIDs)
+	})
+
+	patchFailure := func(t *testing.T, failure error) error {
+		t.Helper()
+
+		fixture := newUserTestFixtureWithObjects(t, []client.Object{
+			newGlobalUser(userAliceID, userAliceSubject),
+			newOrganizationUser(orgUserAliceID, userAliceID),
+		}, interceptor.Funcs{
+			Patch: func(ctx context.Context, inner client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if _, ok := obj.(*unikornv1.Group); ok {
+					return failure
+				}
+
+				return inner.Patch(ctx, obj, patch, opts...)
+			},
+		})
+		ctx := newContext(t)
+
+		createGroup(ctx, t, fixture.client, groupAlphaID)
+
+		request := &openapi.UserWrite{
+			Spec: openapi.UserSpec{
+				Subject:  userAliceSubject,
+				State:    openapi.Active,
+				GroupIDs: openapi.GroupIDs{groupAlphaID},
+			},
+		}
+
+		_, err := fixture.usersClient.Update(ctx, ids.MustParseOrganizationID(testOrgID), orgUserAliceID, request)
+
+		return err
+	}
+
+	t.Run("answers the core conflict for a conflict of a group patch", func(t *testing.T) {
+		t.Parallel()
+
+		err := patchFailure(t, kerrors.NewConflict(schema.GroupResource{Group: "unikorn-cloud.org", Resource: "groups"}, groupAlphaID, errGroupPatch))
+		require.Error(t, err)
+		require.True(t, errors.IsConflict(err))
+		assert.Equal(t, errors.HTTPConflict().Error(), err.Error())
+	})
+
+	t.Run("answers a server error for a group that went away during the patch", func(t *testing.T) {
+		t.Parallel()
+
+		err := patchFailure(t, kerrors.NewNotFound(schema.GroupResource{Group: "unikorn-cloud.org", Resource: "groups"}, groupAlphaID))
+		require.Error(t, err)
+		require.True(t, kerrors.IsNotFound(err))
+
+		var httpErr *errors.Error
+
+		require.NotErrorAs(t, err, &httpErr, "a plain error gives a 500")
 	})
 }
 

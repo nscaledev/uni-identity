@@ -1079,7 +1079,8 @@ paths:
       a system account whose role holds identity:organizations/sso.  The
       oauth2Authentication requirement names the shared scheme; a user or
       service-account bearer token gets 403.  A write must also impersonate a
-      user.
+      user.  The join route, /sso/join, is the one SSO write with no
+      impersonation.
     parameters:
     - $ref: '#/components/parameters/organizationIDParameter'
     get:
@@ -1164,6 +1165,48 @@ paths:
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
         '404':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '500':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
+  /api/v1/organizations/{organizationID}/sso/join:
+    description: |-
+      Adds a person who logs in through the SSO connection of the
+      organization for the first time.  Only a system account on its own
+      authority passes this route: its role must hold create on
+      identity:organizations/sso, and the call must carry no impersonation.
+    parameters:
+    - $ref: '#/components/parameters/organizationIDParameter'
+    post:
+      x-hidden: true
+      description: |-
+        Makes the person a member of the organization, in the default group
+        of the SSO record only.  Identity takes the group from the record and
+        runs the default-group rule on the live roles of that group.  201: the
+        person is a new member, in the default group only.  200: the person is
+        a member already, and nothing changes.  404: the organization or its
+        SSO record does not exist.  409: a group changed during the join, so
+        send the join again.  422: the organization has no default group that
+        the join can grant.
+      security:
+      - oauth2Authentication: []
+      requestBody:
+        $ref: '#/components/requestBodies/organizationSSOJoinRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/userResponse'
+        '201':
+          $ref: '#/components/responses/userResponse'
+        '400':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/badRequestResponse'
+        '401':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unauthorizedResponse'
+        '403':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/forbiddenResponse'
+        '404':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/notFoundResponse'
+        '409':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/conflictResponse'
+        '422':
+          $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/unprocessableContentResponse'
         '500':
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/responses/internalServerErrorResponse'
   /api/v1/organizations/{organizationID}/projects/{projectID}/allocations:
@@ -2543,6 +2586,15 @@ components:
           $ref: 'https://raw.githubusercontent.com/unikorn-cloud/core/v1.17.1/pkg/openapi/common.spec.yaml#/components/schemas/organizationScopedResourceReadMetadata'
         spec:
           $ref: '#/components/schemas/organizationSSOSpec'
+    organizationSSOJoin:
+      description: The person who joins the organization through its SSO connection.
+      type: object
+      required:
+      - subject
+      properties:
+        subject:
+          description: The email address of the person, as the login gives it.
+          type: string
     organizationSSOWrite:
       description: An SSO configuration create or update object.
       type: object
@@ -2819,6 +2871,15 @@ components:
               defaultGroupId: 0aaba80d-67ef-4799-b6d9-59f37e2ce2ad
               verifiedDomains:
               - acme.com
+    organizationSSOJoinRequest:
+      description: The person who joins the organization.
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/organizationSSOJoin'
+          example:
+            subject: alice@example.com
     allocationRequest:
       description: Creates a resource allocation.
       required: true

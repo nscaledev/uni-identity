@@ -54,10 +54,10 @@ func ssoRecord(name, connectionID string) *unikornv1.OrganizationSSO {
 	}
 }
 
-// The SSO suite must not touch a record that was there before the spec, so the
-// claim refuses a present record, names it and gives no cleanup.  A record of
-// the same name in another namespace belongs to another organization and must
-// not block the run.
+// The SSO suite must not touch a record that it did not make, so the claim
+// refuses such a record, names it and gives no cleanup.  A record of the same
+// name in another namespace belongs to another organization and must not block
+// the run.
 func TestClaimOrganizationSSORefusesAPresentRecord(t *testing.T) {
 	t.Parallel()
 
@@ -71,6 +71,87 @@ func TestClaimOrganizationSSORefusesAPresentRecord(t *testing.T) {
 	cleanup, err = ClaimOrganizationSSO(t.Context(), cli, "other-ns", "sso-present")
 	require.NoError(t, err)
 	require.NotNil(t, cleanup)
+}
+
+// A record that the suite made is a leftover of an earlier run that stopped
+// before its cleanup.  The claim removes it, so the next run can start.
+func TestClaimOrganizationSSORemovesARecordThatTheSuiteMade(t *testing.T) {
+	t.Parallel()
+
+	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithObjects(ssoRecord("sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")).Build()
+
+	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso")
+	require.NoError(t, err)
+	require.NotNil(t, cleanup)
+
+	err = cli.Get(t.Context(), client.ObjectKey{Namespace: "org-ns", Name: "sso"}, &unikornv1.OrganizationSSO{})
+	require.True(t, kerrors.IsNotFound(err), "a leftover of the suite must go")
+}
+
+// A leftover that changes between the claim read and the claim delete is no
+// longer the record that the claim checked, so it must stay.
+func TestClaimOrganizationSSOKeepsALeftoverChangedAfterTheRead(t *testing.T) {
+	t.Parallel()
+
+	var armed atomic.Bool
+
+	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithObjects(ssoRecord("sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+
+			if !armed.Load() {
+				return nil
+			}
+
+			stored := &unikornv1.OrganizationSSO{}
+			if err := c.Get(ctx, key, stored); err != nil {
+				return err
+			}
+
+			foreign := "con_A1b2C3d4E5f6G7h8"
+			stored.Spec.ConnectionID = &foreign
+
+			return c.Update(ctx, stored)
+		},
+	}).Build()
+	key := client.ObjectKey{Namespace: "org-ns", Name: "sso"}
+
+	armed.Store(true)
+
+	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso")
+	require.ErrorIs(t, err, ErrOrganizationSSOExists)
+	require.Nil(t, cleanup)
+
+	armed.Store(false)
+
+	stored := &unikornv1.OrganizationSSO{}
+	require.NoError(t, cli.Get(t.Context(), key, stored), "a record changed after the read must stay")
+	require.Equal(t, "con_A1b2C3d4E5f6G7h8", *stored.Spec.ConnectionID)
+}
+
+// A leftover that another party deletes between the claim read and the claim
+// delete is already gone, so the claim goes on.
+func TestClaimOrganizationSSOGoesOnWhenTheLeftoverIsAlreadyGone(t *testing.T) {
+	t.Parallel()
+
+	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithObjects(ssoRecord("sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+			if err := c.Delete(ctx, obj); err != nil {
+				return err
+			}
+
+			return kerrors.NewNotFound(schema.GroupResource{Group: unikornv1.SchemeGroupVersion.Group, Resource: "organizationssos"}, obj.GetName())
+		},
+	}).Build()
+
+	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso")
+	require.NoError(t, err)
+	require.NotNil(t, cleanup)
+
+	err = cli.Get(t.Context(), client.ObjectKey{Namespace: "org-ns", Name: "sso"}, &unikornv1.OrganizationSSO{})
+	require.True(t, kerrors.IsNotFound(err))
 }
 
 // A kubeconfig that cannot read the record must stop the spec, not let it run

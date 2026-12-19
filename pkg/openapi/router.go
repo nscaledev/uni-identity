@@ -140,6 +140,9 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/organizations/{organizationID}/sso)
 	PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
+
+	// (POST /api/v1/organizations/{organizationID}/sso/join)
+	PostApiV1OrganizationsOrganizationIDSsoJoin(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
 	// List users
 	// (GET /api/v1/organizations/{organizationID}/users)
 	GetApiV1OrganizationsOrganizationIDUsers(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter)
@@ -412,6 +415,11 @@ func (_ Unimplemented) PostApiV1OrganizationsOrganizationIDSso(w http.ResponseWr
 
 // (PUT /api/v1/organizations/{organizationID}/sso)
 func (_ Unimplemented) PutApiV1OrganizationsOrganizationIDSso(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/organizations/{organizationID}/sso/join)
+func (_ Unimplemented) PostApiV1OrganizationsOrganizationIDSsoJoin(w http.ResponseWriter, r *http.Request, organizationID OrganizationIDParameter) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1937,6 +1945,37 @@ func (siw *ServerInterfaceWrapper) PutApiV1OrganizationsOrganizationIDSso(w http
 	handler.ServeHTTP(w, r)
 }
 
+// PostApiV1OrganizationsOrganizationIDSsoJoin operation middleware
+func (siw *ServerInterfaceWrapper) PostApiV1OrganizationsOrganizationIDSsoJoin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "organizationID" -------------
+	var organizationID OrganizationIDParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "organizationID", chi.URLParam(r, "organizationID"), &organizationID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "organizationID", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, Oauth2AuthenticationScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiV1OrganizationsOrganizationIDSsoJoin(w, r, organizationID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetApiV1OrganizationsOrganizationIDUsers operation middleware
 func (siw *ServerInterfaceWrapper) GetApiV1OrganizationsOrganizationIDUsers(w http.ResponseWriter, r *http.Request) {
 
@@ -2449,6 +2488,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/organizations/{organizationID}/sso", wrapper.PutApiV1OrganizationsOrganizationIDSso)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/organizations/{organizationID}/sso/join", wrapper.PostApiV1OrganizationsOrganizationIDSsoJoin)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/organizations/{organizationID}/users", wrapper.GetApiV1OrganizationsOrganizationIDUsers)

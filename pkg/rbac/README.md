@@ -205,6 +205,8 @@ so `identity:organizations` never covers it.
   `subjects`: a member that is only in `userIDs` gets no grant.
 - Before the operator deletes that Role CR, the operator removes it from every group, as for
   any external role.
+- `create` on this scope also admits the SSO join, with no impersonation. The
+  join passes on the authority of the calling system account.
 - A human grant takes effect only inside an impersonated system-account call:
   the SSO handlers refuse every direct user call.
 

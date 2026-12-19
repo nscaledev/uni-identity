@@ -82,6 +82,10 @@ finds the User here, makes one live `Get` on a miss, and decides membership on t
 read live, so it does not re-read the User: the cached User only supplies the key used to find that
 OrganizationUser. This is cache-first on purpose, unlike the live-first reads below.
 
+The SSO join is a third reader of a `User` through the cache. It reads
+through `common.GetUserBySubject`, which the group save shares. See
+[`pkg/handler/sso`](../handler/sso/README.md).
+
 Records come from the cache, so they can lag a write by the watch delay. A caller that decides a
 write on a record, such as sign-in or refresh in `pkg/oauth2`, reads the canonical record live by
 name, and uses this package only to find a legacy record's key, then reads the record live itself,

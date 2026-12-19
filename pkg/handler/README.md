@@ -122,11 +122,16 @@ direction would create an import cycle.
 
 The organization list itself, both its global and its membership branch, reads the read cache;
 see [`pkg/handler/organizations`](organizations/README.md). Every other handler reads through the
-direct client, so a resource API reads its own writes. The exception is
-member `User`s: a group save finds them in the read cache through `userdb`, and the organization user
-list reads them by name from it, each with one live `Get` on a miss. Both read the organization's
-`OrganizationUser`s live, once (see [`pkg/handler/groups`](groups/README.md) and
-[`pkg/handler/users`](users/README.md)).
+direct client, so a resource API reads its own writes. There are two
+exceptions. The first is member `User`s. A group save finds the member `User`s
+in the read cache through `userdb`. The organization user list reads the
+member `User`s by name from the read cache. Each of these two reads makes one
+live `Get` on a miss. Each of these two reads also reads the organization's
+`OrganizationUser`s live, once (see [`pkg/handler/groups`](groups/README.md)
+and [`pkg/handler/users`](users/README.md)). The second exception is the SSO
+join route. This route reads a `User` through the cache with
+`common.GetUserBySubject`, with one live `Get` on a miss (see
+[`pkg/handler/sso`](sso/README.md)).
 
 The step reads without a selector. The Quota, Allocation and Project lists come from the read
 cache with `UnsafeDisableDeepCopy`, because a direct read of every object of a kind on each
@@ -231,6 +236,10 @@ write is infrastructure failure partway through, which is the limitation above a
 authorization one. See [`users`](./users/README.md),
 [`serviceaccounts`](./serviceaccounts/README.md) and [`projects`](./projects/README.md).
 
+The SSO join is one more membership write that settles its grant first. It
+settles the default-group rule before its first write. Its writes have no
+transaction. See [`sso`](./sso/README.md).
+
 ## Package Map
 
 - [`organizations`](./organizations/README.md): tenancy-root visibility and current `v1`
@@ -246,8 +255,9 @@ authorization one. See [`users`](./users/README.md),
 - [`oauth2providers`](./oauth2providers/README.md): organization-scoped upstream provider
   configuration for the built-in auth flow
 - [`sso`](./sso/README.md): organization SSO configuration, open only to a
-  system account whose role holds the SSO scope, with writes only for an
-  impersonated user
+  system account whose role holds the SSO scope. The record writes need an
+  impersonated user. The join, `POST .../sso/join`, is the exception and passes
+  on the authority of the system account
 - [`quotas`](./quotas/README.md): organization-wide capacity contract
 - [`allocations`](./allocations/README.md): consumption ledger checked against quotas
 - `GET /api/version`: authenticated deployment metadata for clients and CI gates that need to

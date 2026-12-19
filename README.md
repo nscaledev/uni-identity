@@ -89,6 +89,11 @@ An organization has at most one.
 Only a system account whose role holds the SSO scope writes it, and only on
 behalf of an impersonated user. The organization service is the intended writer.
 
+The join, `POST .../sso/join`, is the one SSO write with no impersonated user.
+It adds a person who logs in through SSO for the first time. It puts the
+person in the default group of the record. See
+[`pkg/handler/sso`](pkg/handler/sso/README.md).
+
 ### Roles
 
 Roles grant fine grain permissions to users that permit individual operations (create, read, update, delete) to individual API endpoints.

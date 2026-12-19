@@ -115,6 +115,8 @@ This is most visible in:
 - [handler/users](./handler/users/README.md)
 - [handler/serviceaccounts](./handler/serviceaccounts/README.md)
 - [handler/groups](./handler/groups/README.md)
+- [handler/sso](./handler/sso/README.md), whose join writes several objects
+  with no transaction
 - [handler/quotas](./handler/quotas/README.md)
 - [handler/allocations](./handler/allocations/README.md)
 

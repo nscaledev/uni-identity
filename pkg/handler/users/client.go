@@ -211,6 +211,15 @@ func (c *Client) groupSubject(userSubject string) unikornv1.GroupSubject {
 // other write, so a refusal cannot leave an earlier part of the request
 // applied.
 func (c *Client) updateGroups(ctx context.Context, userSubject, orgUserID string, groupIDs openapi.GroupIDs, groups *unikornv1.GroupList) error {
+	return c.reconcileGroups(ctx, userSubject, orgUserID, groupIDs, groups, false)
+}
+
+// reconcileGroups is the declarative group update of updateGroups.  join is
+// the mode of the SSO join: each group in groupIDs gets a patch also when its
+// membership does not change, so the optimistic lock on the listed object
+// catches a change of the group after the list, and a NotFound of a patch
+// gives 409, because the group went away after the list.
+func (c *Client) reconcileGroups(ctx context.Context, userSubject, orgUserID string, groupIDs openapi.GroupIDs, groups *unikornv1.GroupList, join bool) error {
 	// Callers supply the subject from the user they created or loaded.
 	subject := c.groupSubject(userSubject)
 
@@ -221,24 +230,30 @@ func (c *Client) updateGroups(ctx context.Context, userSubject, orgUserID string
 		var needsPatching bool
 
 		if slices.Contains(groupIDs, current.Name) {
-			needsPatching = addToGroup(subject, orgUserID, updated)
+			needsPatching = addToGroup(subject, orgUserID, updated) || join
 		} else {
 			needsPatching = removeFromGroup(subject, orgUserID, updated)
 		}
 
-		if needsPatching {
-			if err := c.client.Patch(ctx, updated, client.MergeFromWithOptions(current, &client.MergeFromWithOptimisticLock{})); err != nil {
-				if kerrors.IsConflict(err) {
-					return errors.HTTPConflict().WithError(err)
-				}
+		if !needsPatching {
+			continue
+		}
 
-				return fmt.Errorf("%w: failed to patch group", err)
+		if err := c.client.Patch(ctx, updated, client.MergeFromWithOptions(current, &client.MergeFromWithOptimisticLock{})); err != nil {
+			if join && (kerrors.IsConflict(err) || kerrors.IsNotFound(err)) {
+				return joinConflict(err)
 			}
 
-			// Reflect the change in the caller's in-memory list so responses can be
-			// built from it without a reload.
-			groups.Items[i] = *updated
+			if kerrors.IsConflict(err) {
+				return errors.HTTPConflict().WithError(err)
+			}
+
+			return fmt.Errorf("%w: failed to patch group", err)
 		}
+
+		// Reflect the change in the caller's in-memory list so responses can be
+		// built from it without a reload.
+		groups.Items[i] = *updated
 	}
 
 	return nil
@@ -584,26 +599,36 @@ func (c *Client) getOrCreateOrganizationUser(ctx context.Context, organization *
 	return resource, nil
 }
 
+// CheckSubject checks a subject that a caller sends for a new member and
+// returns its folded form.  Any account that is not email based must use
+// kubectl-unikorn to create it, e.g. users for unikorn services.  The fold
+// changes only A to Z, so a subject that a full lower-casing would change in
+// any other way is refused.  The users route and the SSO join both use it.
+func CheckSubject(subject string) (string, error) {
+	if !unikornv1.IsBareAddress(strings.TrimSpace(subject)) {
+		return "", errors.OAuth2InvalidRequest("subject address invalid")
+	}
+
+	if !unikornv1.LowersOnlyASCII(subject) {
+		return "", errors.OAuth2InvalidRequest("subject address has a non-ASCII capital letter")
+	}
+
+	return unikornv1.NormalizeSubject(subject), nil
+}
+
 // Create makes a new user.  This creates a new user in an organization, but they
 // reference a unique user resource, so we need to get or create the underlying record
 // first, then add to the organization.
 func (c *Client) Create(ctx context.Context, organizationID ids.OrganizationID, request *openapi.UserWrite) (*openapi.UserRead, error) {
-	// Any accounts that aren't email based must use kubectl-unikorn to create them,
-	// e.g. users for unikorn services.
-	if !unikornv1.IsBareAddress(strings.TrimSpace(request.Spec.Subject)) {
-		return nil, errors.OAuth2InvalidRequest("subject address invalid")
+	subject, err := CheckSubject(request.Spec.Subject)
+	if err != nil {
+		return nil, err
 	}
 
-	// The fold below changes only A to Z.  Refuse a subject that a full
-	// lower-casing would change in any other way.
-	if !unikornv1.LowersOnlyASCII(request.Spec.Subject) {
-		return nil, errors.OAuth2InvalidRequest("subject address has a non-ASCII capital letter")
-	}
-
-	// Fold the subject, so that a new global record stores the canonical form.
-	// The lookups accept either case, so an existing record in another case is
-	// reused.
-	request.Spec.Subject = unikornv1.NormalizeSubject(request.Spec.Subject)
+	// Store the folded subject, so that a new global record stores the
+	// canonical form.  The lookups accept either case, so an existing record
+	// in another case is reused.
+	request.Spec.Subject = subject
 
 	organization, err := organizations.New(c.client, c.namespace).GetMetadata(ctx, organizationID)
 	if err != nil {
