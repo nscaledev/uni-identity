@@ -122,11 +122,13 @@ direction would create an import cycle.
 
 The organization list itself, both its global and its membership branch, reads the read cache;
 see [`pkg/handler/organizations`](organizations/README.md). Every other handler reads through the
-direct client, so a resource API reads its own writes. The exception is
+direct client, so a resource API reads its own writes. One exception is
 member `User`s: a group save finds them in the read cache through `userdb`, and the organization user
 list reads them by name from it, each with one live `Get` on a miss. Both read the organization's
 `OrganizationUser`s live, once (see [`pkg/handler/groups`](groups/README.md) and
-[`pkg/handler/users`](users/README.md)).
+[`pkg/handler/users`](users/README.md)). Another is the SSO join route: it reads a `User` through the
+cache with `common.GetUserBySubject`, with one live `Get` on a miss (see
+[`pkg/handler/sso`](sso/README.md)).
 
 The step reads without a selector. The Quota, Allocation and Project lists come from the read
 cache with `UnsafeDisableDeepCopy`, because a direct read of every object of a kind on each
@@ -140,10 +142,6 @@ The step groups the objects by the organization label. The cached objects come w
 and are read-only. Read quantities only with `Value()`, because `String()` and `AsDec()` write a
 cache into the receiver. The extras can briefly lag a write, but the ACL in the request context,
 not the cache, decides which rows get them.
-
-The SSO join route also reads a `User` through the cache. It uses
-`common.GetUserBySubject`, with one live `Get` on a miss. See
-[`pkg/handler/sso`](sso/README.md).
 
 Not served from the cache: `common.GetQuota` and `common.GetAllocations` run on the live client
 (every `common.New` caller passes the live client). Each is one label-selected List across all

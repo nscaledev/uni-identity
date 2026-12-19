@@ -70,16 +70,14 @@ the canonical form of the stored subject, so an entry is canonical even when its
 ### Membership Additions Are Grants
 
 Putting a user into a group hands them every role that group carries, so it is a grant and is
-checked as one. Except for the SSO join, the add branch of the reconciliation
+checked as one. The add branch of the reconciliation
 refuses unless the caller could grant each of the group's roles in that
-organization. The refusal names the role. This is the same rule
+organization. The SSO join is the one exception. See
+[Join Of A New Member](#join-of-a-new-member). `pkg/handler/sso` decides that
+grant with the default-group rule, before it calls this package. The refusal names the role. This is the same rule
 [`pkg/handler/groups`](../groups/README.md) applies to membership written
 through the group itself. The check lives in `pkg/handler/common`, so both
 entry points share it. A user write cannot sidestep the group write's guard.
-
-The SSO join is the one addition with no grant check here. See
-[Join Of A New Member](#join-of-a-new-member). `pkg/handler/sso` decides that
-grant with the default-group rule, before it calls this package.
 
 The check keys on the change, not on the request: re-sending a group the user already belongs to
 confers nothing new and passes. Membership has two representations, the deprecated `UserIDs` list

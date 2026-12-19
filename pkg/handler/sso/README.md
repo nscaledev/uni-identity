@@ -134,15 +134,16 @@ scope splits in
 [`docs/platform-reader.md`](../../../docs/platform-reader.md#follow-ups).
 
 The rule runs at the record write, which gives 400, and at the join, which
-gives 422. Both use the same role resolution and the same function. So the
-write accepts exactly the groups that the join can grant.
+gives 422. Both use the same role resolution and the same function. The join
+checks the live roles of the default group. So the write accepts exactly the
+groups that the join can grant.
 
 Each person that the join adds gets the reads of the default group. This
 includes the credential-bearing reads above.
 
-The rule runs at the record write and at each join, on the live roles.
-Identity does not re-check a member that a join added when a role of the group
-changes later. Identity does not re-validate on read.
+When a role of the default group changes later, identity does not re-check
+the group for the members that a join added. Identity does not re-validate on
+read.
 
 ## Trust Boundary
 
@@ -226,10 +227,12 @@ the actor of its record is the calling system account only.
 - The join has no lock on the SSO record. A change of the default group of
   the record after the join reads it can still grant the earlier group. That
   group passed the default-group rule at the join.
-- A concurrent request of the users or groups route can change the default
-  group after the list. The patch of that group then gives 409, and the join
-  writes nothing more. A change to another group does not stop the join. The
-  join cannot stop a change after its patch.
+- A concurrent request of the users or groups route can change a group after
+  the list. The join patches the default group. It also patches each other
+  group that holds an entry of the person, to remove that entry. A change to
+  any of these groups gives 409, and the join writes nothing more. A change to
+  a group that the join does not patch does not stop the join. The join cannot
+  stop a change after its patch.
 - Concurrent first joins into one organization patch the one default group.
   Each request that loses the lock gets 409.
 - Each join lists the groups of the organization. Its cost grows with the
