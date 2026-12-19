@@ -131,6 +131,29 @@ func TestClaimOrganizationSSOKeepsALeftoverChangedAfterTheRead(t *testing.T) {
 	require.Equal(t, "con_A1b2C3d4E5f6G7h8", *stored.Spec.ConnectionID)
 }
 
+// A leftover that another party deletes between the claim read and the claim
+// delete is already gone, so the claim goes on.
+func TestClaimOrganizationSSOGoesOnWhenTheLeftoverIsAlreadyGone(t *testing.T) {
+	t.Parallel()
+
+	cli := fake.NewClientBuilder().WithScheme(ssoScheme(t)).WithObjects(ssoRecord("sso", TestConnectionIDPrefix+"run-20261215-120000-0a1b2c3d")).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+			if err := c.Delete(ctx, obj); err != nil {
+				return err
+			}
+
+			return kerrors.NewNotFound(schema.GroupResource{Group: unikornv1.SchemeGroupVersion.Group, Resource: "organizationssos"}, obj.GetName())
+		},
+	}).Build()
+
+	cleanup, err := ClaimOrganizationSSO(t.Context(), cli, "org-ns", "sso")
+	require.NoError(t, err)
+	require.NotNil(t, cleanup)
+
+	err = cli.Get(t.Context(), client.ObjectKey{Namespace: "org-ns", Name: "sso"}, &unikornv1.OrganizationSSO{})
+	require.True(t, kerrors.IsNotFound(err))
+}
+
 // A kubeconfig that cannot read the record must stop the spec, not let it run
 // as if the record were absent.
 func TestClaimOrganizationSSOReturnsReadErrors(t *testing.T) {

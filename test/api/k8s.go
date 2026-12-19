@@ -54,8 +54,11 @@ var ErrOrganizationNotFound = errors.New("organization not found in any namespac
 var ErrNoKubeconfig = errors.New("no kubeconfig available")
 
 // ErrOrganizationSSOExists is returned when an organization already holds an
-// SSO record before a spec starts.  That record may belong to another party, so
-// the suite must not change or delete it.
+// SSO record before a spec starts, and the suite did not make that record, or
+// the record changed after the claim read it.  That record may belong to
+// another party, so the suite must not change or delete it.  A record that the
+// suite made is a leftover.  The claim deletes it and does not return this
+// error.
 var ErrOrganizationSSOExists = errors.New("organization already holds an SSO record")
 
 // NewKubernetesClient builds a controller-runtime client from KUBECONFIG for
