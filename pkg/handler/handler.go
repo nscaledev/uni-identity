@@ -1155,3 +1155,49 @@ func (h *Handler) DeleteApiV1OrganizationsOrganizationIDSso(w http.ResponseWrite
 	h.setUncacheable(w)
 	w.WriteHeader(http.StatusOK)
 }
+
+// PostApiV1OrganizationsOrganizationIDSsoJoin adds a person who logs in through
+// the SSO connection of the organization for the first time.  The decision
+// names the SSO record, so the audit record does not take the ID of the
+// OrganizationUser from the response body, and it gets the folded subject as
+// its name after the subject check.
+func (h *Handler) PostApiV1OrganizationsOrganizationIDSsoJoin(w http.ResponseWriter, r *http.Request, organizationID openapi.OrganizationIDParameter) {
+	if err := rbac.AllowOrganizationScopeOn(r.Context(), primary(ssoEndpoint, authz.Action(openapi.Create, "join"), sso.ID(organizationID)), organizationID); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	if err := sso.AllowJoinCaller(r.Context()); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	request := &openapi.OrganizationSSOJoin{}
+
+	if err := util.ReadJSONBody(r, request); err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	subject, err := users.CheckSubject(request.Subject)
+	if err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	authz.Name(r.Context(), subject)
+
+	result, created, err := h.ssoClient().Join(r.Context(), organizationID, subject, h.usersClient())
+	if err != nil {
+		errors.HandleError(w, r, err)
+		return
+	}
+
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+
+	h.setUncacheable(w)
+	util.WriteJSONResponse(w, r, status, result)
+}

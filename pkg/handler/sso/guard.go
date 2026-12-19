@@ -53,6 +53,30 @@ func AllowCaller(ctx context.Context, write bool) error {
 	return errors.HTTPForbidden("an SSO write must come from a system account that impersonates a user")
 }
 
+// AllowJoinCaller admits only a system account whose call carries no
+// impersonation signal.  The join has no acting user: it runs on the authority
+// of the calling service, and the person that it adds has no ACL in the
+// organization.  The guard tests the signal alone, so an impersonated call of
+// any principal type gets 403.  The request middleware answers 400 to a call
+// with the signal and an empty actor before the handler runs.  Handlers call it
+// after the scope check, so a refused call still carries its primary decision.
+func AllowJoinCaller(ctx context.Context) error {
+	info, err := authorization.FromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: unable to get authorization info", err)
+	}
+
+	if !info.SystemAccount {
+		return errors.HTTPForbidden("the SSO API admits only a system account whose role holds the SSO scope")
+	}
+
+	if principal.ImpersonateFromContext(ctx) {
+		return errors.HTTPForbidden("the SSO join must come from a system account on its own authority, with no impersonation")
+	}
+
+	return nil
+}
+
 // impersonatedUser reports a call that impersonates a user principal with an
 // actor.  An impersonated service-account principal is not a user.
 func impersonatedUser(ctx context.Context) bool {

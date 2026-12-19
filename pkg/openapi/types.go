@@ -512,6 +512,12 @@ type OrganizationRead struct {
 	Spec OrganizationSpec `json:"spec"`
 }
 
+// OrganizationSSOJoin The person who joins the organization through its SSO connection.
+type OrganizationSSOJoin struct {
+	// Subject The email address of the person, as the login gives it.
+	Subject string `json:"subject"`
+}
+
 // OrganizationSSORead An SSO configuration read object.
 type OrganizationSSORead struct {
 	// Metadata Metadata required by organization scoped resource reads.
@@ -1134,6 +1140,9 @@ type CreateProjectRequest = ProjectWrite
 // Oauth2ProviderRequest An OAuth 2.0 provider when created or updated.
 type Oauth2ProviderRequest = Oauth2ProviderWrite
 
+// OrganizationSSOJoinRequest The person who joins the organization through its SSO connection.
+type OrganizationSSOJoinRequest = OrganizationSSOJoin
+
 // OrganizationSSORequest An SSO configuration create or update object.
 type OrganizationSSORequest = OrganizationSSOWrite
 
@@ -1215,6 +1224,9 @@ type PostApiV1OrganizationsOrganizationIDSsoJSONRequestBody = OrganizationSSOWri
 
 // PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody defines body for PutApiV1OrganizationsOrganizationIDSso for application/json ContentType.
 type PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody = OrganizationSSOWrite
+
+// PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody defines body for PostApiV1OrganizationsOrganizationIDSsoJoin for application/json ContentType.
+type PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody = OrganizationSSOJoin
 
 // PostApiV1OrganizationsOrganizationIDUsersJSONRequestBody defines body for PostApiV1OrganizationsOrganizationIDUsers for application/json ContentType.
 type PostApiV1OrganizationsOrganizationIDUsersJSONRequestBody = UserWrite

@@ -246,6 +246,11 @@ type ClientInterface interface {
 
 	PutApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PostApiV1OrganizationsOrganizationIDSsoJoinWithBody request with any body
+	PostApiV1OrganizationsOrganizationIDSsoJoinWithBody(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PostApiV1OrganizationsOrganizationIDSsoJoin(ctx context.Context, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetApiV1OrganizationsOrganizationIDUsers request
 	GetApiV1OrganizationsOrganizationIDUsers(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -972,6 +977,30 @@ func (c *Client) PutApiV1OrganizationsOrganizationIDSsoWithBody(ctx context.Cont
 
 func (c *Client) PutApiV1OrganizationsOrganizationIDSso(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutApiV1OrganizationsOrganizationIDSsoRequest(c.Server, organizationID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PostApiV1OrganizationsOrganizationIDSsoJoinWithBody(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostApiV1OrganizationsOrganizationIDSsoJoinRequestWithBody(c.Server, organizationID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PostApiV1OrganizationsOrganizationIDSsoJoin(ctx context.Context, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostApiV1OrganizationsOrganizationIDSsoJoinRequest(c.Server, organizationID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2983,6 +3012,53 @@ func NewPutApiV1OrganizationsOrganizationIDSsoRequestWithBody(server string, org
 	return req, nil
 }
 
+// NewPostApiV1OrganizationsOrganizationIDSsoJoinRequest calls the generic PostApiV1OrganizationsOrganizationIDSsoJoin builder with application/json body
+func NewPostApiV1OrganizationsOrganizationIDSsoJoinRequest(server string, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPostApiV1OrganizationsOrganizationIDSsoJoinRequestWithBody(server, organizationID, "application/json", bodyReader)
+}
+
+// NewPostApiV1OrganizationsOrganizationIDSsoJoinRequestWithBody generates requests for PostApiV1OrganizationsOrganizationIDSsoJoin with any type of body
+func NewPostApiV1OrganizationsOrganizationIDSsoJoinRequestWithBody(server string, organizationID OrganizationIDParameter, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "organizationID", runtime.ParamLocationPath, organizationID)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/organizations/%s/sso/join", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetApiV1OrganizationsOrganizationIDUsersRequest generates requests for GetApiV1OrganizationsOrganizationIDUsers
 func NewGetApiV1OrganizationsOrganizationIDUsersRequest(server string, organizationID OrganizationIDParameter) (*http.Request, error) {
 	var err error
@@ -3652,6 +3728,11 @@ type ClientWithResponsesInterface interface {
 	PutApiV1OrganizationsOrganizationIDSsoWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error)
 
 	PutApiV1OrganizationsOrganizationIDSsoWithResponse(ctx context.Context, organizationID OrganizationIDParameter, body PutApiV1OrganizationsOrganizationIDSsoJSONRequestBody, reqEditors ...RequestEditorFn) (*PutApiV1OrganizationsOrganizationIDSsoResponse, error)
+
+	// PostApiV1OrganizationsOrganizationIDSsoJoinWithBodyWithResponse request with any body
+	PostApiV1OrganizationsOrganizationIDSsoJoinWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostApiV1OrganizationsOrganizationIDSsoJoinResponse, error)
+
+	PostApiV1OrganizationsOrganizationIDSsoJoinWithResponse(ctx context.Context, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody, reqEditors ...RequestEditorFn) (*PostApiV1OrganizationsOrganizationIDSsoJoinResponse, error)
 
 	// GetApiV1OrganizationsOrganizationIDUsersWithResponse request
 	GetApiV1OrganizationsOrganizationIDUsersWithResponse(ctx context.Context, organizationID OrganizationIDParameter, reqEditors ...RequestEditorFn) (*GetApiV1OrganizationsOrganizationIDUsersResponse, error)
@@ -4793,6 +4874,36 @@ func (r PutApiV1OrganizationsOrganizationIDSsoResponse) StatusCode() int {
 	return 0
 }
 
+type PostApiV1OrganizationsOrganizationIDSsoJoinResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *UserResponse
+	JSON201      *UserResponse
+	JSON400      *externalRef0.BadRequestResponse
+	JSON401      *externalRef0.UnauthorizedResponse
+	JSON403      *externalRef0.ForbiddenResponse
+	JSON404      *externalRef0.NotFoundResponse
+	JSON409      *externalRef0.ConflictResponse
+	JSON422      *externalRef0.UnprocessableContentResponse
+	JSON500      *externalRef0.InternalServerErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r PostApiV1OrganizationsOrganizationIDSsoJoinResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostApiV1OrganizationsOrganizationIDSsoJoinResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetApiV1OrganizationsOrganizationIDUsersResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5597,6 +5708,23 @@ func (c *ClientWithResponses) PutApiV1OrganizationsOrganizationIDSsoWithResponse
 		return nil, err
 	}
 	return ParsePutApiV1OrganizationsOrganizationIDSsoResponse(rsp)
+}
+
+// PostApiV1OrganizationsOrganizationIDSsoJoinWithBodyWithResponse request with arbitrary body returning *PostApiV1OrganizationsOrganizationIDSsoJoinResponse
+func (c *ClientWithResponses) PostApiV1OrganizationsOrganizationIDSsoJoinWithBodyWithResponse(ctx context.Context, organizationID OrganizationIDParameter, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostApiV1OrganizationsOrganizationIDSsoJoinResponse, error) {
+	rsp, err := c.PostApiV1OrganizationsOrganizationIDSsoJoinWithBody(ctx, organizationID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostApiV1OrganizationsOrganizationIDSsoJoinResponse(rsp)
+}
+
+func (c *ClientWithResponses) PostApiV1OrganizationsOrganizationIDSsoJoinWithResponse(ctx context.Context, organizationID OrganizationIDParameter, body PostApiV1OrganizationsOrganizationIDSsoJoinJSONRequestBody, reqEditors ...RequestEditorFn) (*PostApiV1OrganizationsOrganizationIDSsoJoinResponse, error) {
+	rsp, err := c.PostApiV1OrganizationsOrganizationIDSsoJoin(ctx, organizationID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostApiV1OrganizationsOrganizationIDSsoJoinResponse(rsp)
 }
 
 // GetApiV1OrganizationsOrganizationIDUsersWithResponse request returning *GetApiV1OrganizationsOrganizationIDUsersResponse
@@ -7991,6 +8119,88 @@ func ParsePutApiV1OrganizationsOrganizationIDSsoResponse(rsp *http.Response) (*P
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest externalRef0.InternalServerErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostApiV1OrganizationsOrganizationIDSsoJoinResponse parses an HTTP response from a PostApiV1OrganizationsOrganizationIDSsoJoinWithResponse call
+func ParsePostApiV1OrganizationsOrganizationIDSsoJoinResponse(rsp *http.Response) (*PostApiV1OrganizationsOrganizationIDSsoJoinResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostApiV1OrganizationsOrganizationIDSsoJoinResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UserResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest UserResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest externalRef0.BadRequestResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest externalRef0.UnauthorizedResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest externalRef0.ForbiddenResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest externalRef0.NotFoundResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest externalRef0.ConflictResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest externalRef0.UnprocessableContentResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest externalRef0.InternalServerErrorResponse

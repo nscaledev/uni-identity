@@ -211,6 +211,15 @@ func (c *Client) groupSubject(userSubject string) unikornv1.GroupSubject {
 // other write, so a refusal cannot leave an earlier part of the request
 // applied.
 func (c *Client) updateGroups(ctx context.Context, userSubject, orgUserID string, groupIDs openapi.GroupIDs, groups *unikornv1.GroupList) error {
+	return c.reconcileGroups(ctx, userSubject, orgUserID, groupIDs, groups, false)
+}
+
+// reconcileGroups is the declarative group update of updateGroups.  join is
+// the mode of the SSO join: each group in groupIDs gets a patch also when its
+// membership does not change, so the optimistic lock on the listed object
+// catches a change of the group after the list, and a NotFound of a patch
+// gives 409, because the group went away after the list.
+func (c *Client) reconcileGroups(ctx context.Context, userSubject, orgUserID string, groupIDs openapi.GroupIDs, groups *unikornv1.GroupList, join bool) error {
 	// Callers supply the subject from the user they created or loaded.
 	subject := c.groupSubject(userSubject)
 
@@ -221,24 +230,30 @@ func (c *Client) updateGroups(ctx context.Context, userSubject, orgUserID string
 		var needsPatching bool
 
 		if slices.Contains(groupIDs, current.Name) {
-			needsPatching = addToGroup(subject, orgUserID, updated)
+			needsPatching = addToGroup(subject, orgUserID, updated) || join
 		} else {
 			needsPatching = removeFromGroup(subject, orgUserID, updated)
 		}
 
-		if needsPatching {
-			if err := c.client.Patch(ctx, updated, client.MergeFromWithOptions(current, &client.MergeFromWithOptimisticLock{})); err != nil {
-				if kerrors.IsConflict(err) {
-					return errors.HTTPConflict().WithError(err)
-				}
+		if !needsPatching {
+			continue
+		}
 
-				return fmt.Errorf("%w: failed to patch group", err)
+		if err := c.client.Patch(ctx, updated, client.MergeFromWithOptions(current, &client.MergeFromWithOptimisticLock{})); err != nil {
+			if join && (kerrors.IsConflict(err) || kerrors.IsNotFound(err)) {
+				return joinConflict(err)
 			}
 
-			// Reflect the change in the caller's in-memory list so responses can be
-			// built from it without a reload.
-			groups.Items[i] = *updated
+			if kerrors.IsConflict(err) {
+				return errors.HTTPConflict().WithError(err)
+			}
+
+			return fmt.Errorf("%w: failed to patch group", err)
 		}
+
+		// Reflect the change in the caller's in-memory list so responses can be
+		// built from it without a reload.
+		groups.Items[i] = *updated
 	}
 
 	return nil

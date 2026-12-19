@@ -235,7 +235,7 @@ func (c *Client) checkGroupRoles(ctx context.Context, group *unikornv1.Group) er
 // refusedDefaultGroup reports an error that is a refusal of the default-group
 // rule, not a failed read.
 func refusedDefaultGroup(err error) bool {
-	return goerrors.Is(err, ErrGroupNotFound) || goerrors.Is(err, ErrRoleUnresolved) || goerrors.Is(err, ErrRoleNotReadOnly)
+	return goerrors.Is(err, ErrGroupNotFound) || goerrors.Is(err, ErrRoleUnresolved) || goerrors.Is(err, ErrRoleNotReadOnly) || goerrors.Is(err, ErrNoDefaultGroup)
 }
 
 func (c *Client) organization(ctx context.Context, organizationID ids.OrganizationID) (*organizations.Meta, error) {
