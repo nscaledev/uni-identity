@@ -177,24 +177,57 @@ func InstallFixture(ctx context.Context, cli client.Client, object client.Object
 	return cleanup, nil
 }
 
+// madeBySuite returns true when the connection ID of the record starts with
+// TestConnectionIDPrefix.  Only the suite makes such records.
+func madeBySuite(record *unikornv1.OrganizationSSO) bool {
+	return record.Spec.ConnectionID != nil && strings.HasPrefix(*record.Spec.ConnectionID, TestConnectionIDPrefix)
+}
+
+// removeLeftover deletes a record that the suite made, with the resource
+// version that the caller read.  It returns ErrOrganizationSSOExists for a record
+// that the suite did not make or that changed after the read.
+func removeLeftover(ctx context.Context, cli client.Client, record *unikornv1.OrganizationSSO) error {
+	if !madeBySuite(record) {
+		return fmt.Errorf("%w: %s/%s", ErrOrganizationSSOExists, record.Namespace, record.Name)
+	}
+
+	err := cli.Delete(ctx, record, client.Preconditions{ResourceVersion: &record.ResourceVersion})
+	if kerrors.IsConflict(err) {
+		return fmt.Errorf("%w: %s/%s", ErrOrganizationSSOExists, record.Namespace, record.Name)
+	}
+
+	if err != nil && !kerrors.IsNotFound(err) {
+		return fmt.Errorf("deleting leftover sso record %s/%s: %w", record.Namespace, record.Name, err)
+	}
+
+	return nil
+}
+
 // ClaimOrganizationSSO returns ErrOrganizationSSOExists, naming the record, when
-// the SSO record namespace/name exists, and returns any other read error, so a
-// spec never takes an unreadable record as absent.  When the record is absent,
-// it returns a cleanup for DeferCleanup.  The cleanup deletes the record only
-// when its connection ID starts with TestConnectionIDPrefix: a record that
-// another party creates while the spec runs stays.  The delete carries the
-// resource version that the cleanup read, so a record that changes between the
-// read and the delete also stays.
+// the SSO record namespace/name exists and the suite did not make it.  It
+// returns any other read error, so a spec never takes an unreadable record as
+// absent.  A record that the suite made is a leftover of an earlier run that
+// stopped before its cleanup.  The claim deletes it with the resource version
+// that it read.  If the record changed after the read, the claim returns
+// ErrOrganizationSSOExists.  When the record is absent or removed, the claim
+// returns a cleanup for DeferCleanup.  The cleanup deletes the record only when
+// the suite made it: a record that another party creates while the spec runs
+// stays.  The delete carries the resource version that the cleanup read, so a
+// record that changes between the read and the delete also stays.
 func ClaimOrganizationSSO(ctx context.Context, cli client.Client, namespace, name string) (func() error, error) {
 	key := client.ObjectKey{Namespace: namespace, Name: name}
 
-	err := cli.Get(ctx, key, &unikornv1.OrganizationSSO{})
-	if err == nil {
-		return nil, fmt.Errorf("%w: %s/%s", ErrOrganizationSSOExists, namespace, name)
+	existing := &unikornv1.OrganizationSSO{}
+
+	err := cli.Get(ctx, key, existing)
+	if err != nil && !kerrors.IsNotFound(err) {
+		return nil, fmt.Errorf("getting sso record %s/%s: %w", namespace, name, err)
 	}
 
-	if !kerrors.IsNotFound(err) {
-		return nil, fmt.Errorf("getting sso record %s/%s: %w", namespace, name, err)
+	if err == nil {
+		if err := removeLeftover(ctx, cli, existing); err != nil {
+			return nil, err
+		}
 	}
 
 	cleanup := func() error {
@@ -204,8 +237,7 @@ func ClaimOrganizationSSO(ctx context.Context, cli client.Client, namespace, nam
 			return client.IgnoreNotFound(err)
 		}
 
-		connectionID := record.Spec.ConnectionID
-		if connectionID == nil || !strings.HasPrefix(*connectionID, TestConnectionIDPrefix) {
+		if !madeBySuite(record) {
 			return nil
 		}
 
