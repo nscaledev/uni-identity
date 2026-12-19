@@ -76,7 +76,7 @@ organization. The refusal names the role. This is the same rule
 [`pkg/handler/groups`](../groups/README.md) applies to membership written
 through the group itself. The check lives in `pkg/handler/common`, so both
 entry points share it. A user write cannot sidestep the group write's guard.
-The SSO join is the one exception. See
+The SSO join is the one addition with no grant check here. See
 [Join Of A New Member](#join-of-a-new-member). `pkg/handler/sso` decides that
 grant with the default-group rule, before it calls this package.
 

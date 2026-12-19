@@ -228,11 +228,12 @@ the actor of its record is the calling system account only.
   the record after the join reads it can still grant the earlier group. That
   group passed the default-group rule at the join.
 - A concurrent request of the users or groups route can change a group after
-  the list. The join patches the default group. It also patches each other
-  group that holds an entry of the person, to remove that entry. A change to
-  any of these groups gives 409, and the join writes nothing more. A change to
-  a group that the join does not patch does not stop the join. The join cannot
-  stop a change after its patch.
+  the list. The join patches the default group. The join also patches each
+  other group that holds the subject or the user ID of the person. That
+  patch removes the subject and the user ID. A change to any of these
+  groups, or a delete of one of these groups, gives 409. The join then
+  writes nothing more. A change to a group that the join does not patch does
+  not stop the join. The join cannot stop a change after its patch.
 - Concurrent first joins into one organization patch the one default group.
   Each request that loses the lock gets 409.
 - Each join lists the groups of the organization. Its cost grows with the
