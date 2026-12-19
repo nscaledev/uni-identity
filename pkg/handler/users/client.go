@@ -584,26 +584,36 @@ func (c *Client) getOrCreateOrganizationUser(ctx context.Context, organization *
 	return resource, nil
 }
 
+// CheckSubject checks a subject that a caller sends for a new member and
+// returns its folded form.  Any account that is not email based must use
+// kubectl-unikorn to create it, e.g. users for unikorn services.  The fold
+// changes only A to Z, so a subject that a full lower-casing would change in
+// any other way is refused.  The users route and the SSO join both use it.
+func CheckSubject(subject string) (string, error) {
+	if !unikornv1.IsBareAddress(strings.TrimSpace(subject)) {
+		return "", errors.OAuth2InvalidRequest("subject address invalid")
+	}
+
+	if !unikornv1.LowersOnlyASCII(subject) {
+		return "", errors.OAuth2InvalidRequest("subject address has a non-ASCII capital letter")
+	}
+
+	return unikornv1.NormalizeSubject(subject), nil
+}
+
 // Create makes a new user.  This creates a new user in an organization, but they
 // reference a unique user resource, so we need to get or create the underlying record
 // first, then add to the organization.
 func (c *Client) Create(ctx context.Context, organizationID ids.OrganizationID, request *openapi.UserWrite) (*openapi.UserRead, error) {
-	// Any accounts that aren't email based must use kubectl-unikorn to create them,
-	// e.g. users for unikorn services.
-	if !unikornv1.IsBareAddress(strings.TrimSpace(request.Spec.Subject)) {
-		return nil, errors.OAuth2InvalidRequest("subject address invalid")
+	subject, err := CheckSubject(request.Spec.Subject)
+	if err != nil {
+		return nil, err
 	}
 
-	// The fold below changes only A to Z.  Refuse a subject that a full
-	// lower-casing would change in any other way.
-	if !unikornv1.LowersOnlyASCII(request.Spec.Subject) {
-		return nil, errors.OAuth2InvalidRequest("subject address has a non-ASCII capital letter")
-	}
-
-	// Fold the subject, so that a new global record stores the canonical form.
-	// The lookups accept either case, so an existing record in another case is
-	// reused.
-	request.Spec.Subject = unikornv1.NormalizeSubject(request.Spec.Subject)
+	// Store the folded subject, so that a new global record stores the
+	// canonical form.  The lookups accept either case, so an existing record
+	// in another case is reused.
+	request.Spec.Subject = subject
 
 	organization, err := organizations.New(c.client, c.namespace).GetMetadata(ctx, organizationID)
 	if err != nil {

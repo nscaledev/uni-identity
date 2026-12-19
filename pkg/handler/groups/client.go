@@ -19,7 +19,6 @@ package groups
 
 import (
 	"context"
-	goerrors "errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -258,38 +257,21 @@ func principalSubjects(in []groupPrincipal) []unikornv1.GroupSubject {
 	return deduplicateGroupSubjects(subjects)
 }
 
-// resolveUser finds the User a subject at our own issuer names.  It reads the
-// informer cache first; on a miss it makes one live Get at the deterministic
-// name, which a User created through the API has, so a User invited a moment
-// ago on another replica is found before the watch catches up.  The cached User
-// only supplies the key used to find the OrganizationUser; that is read live
-// and decides membership.  See the README's "Subject Matching" section.
+// resolveUser finds the User a subject at our own issuer names through
+// common.GetUserBySubject, which reads the informer cache first and on a miss
+// makes one live Get at the deterministic name, so a User invited a moment ago
+// on another replica is found before the watch catches up.  It maps the NotFound
+// of a miss in both to 400.  The cached User only supplies the key used to find
+// the OrganizationUser; that is read live and decides membership.  See the
+// README's "Subject Matching" section.
 func (c *Client) resolveUser(ctx context.Context, subject string) (*unikornv1.User, error) {
-	user, err := c.users.GetUser(ctx, subject)
-	if err == nil {
-		return user, nil
-	}
-
-	if goerrors.Is(err, userdb.ErrAmbiguousSubject) {
-		return nil, fmt.Errorf("%w: subject %s matches more than one user", coreerrors.ErrConsistency, subject)
-	}
-
-	if !goerrors.Is(err, userdb.ErrUserNotFound) {
-		return nil, fmt.Errorf("%w: failed to look up user with subject %s", err, subject)
-	}
-
-	user = &unikornv1.User{}
-
-	if err := c.client.Get(ctx, client.ObjectKey{Namespace: c.namespace, Name: unikornv1.GlobalUserName(subject)}, user); err != nil {
+	user, err := common.GetUserBySubject(ctx, c.users, c.client, c.namespace, subject)
+	if err != nil {
 		if kerrors.IsNotFound(err) {
 			return nil, errors.OAuth2InvalidRequest(fmt.Sprintf("user with subject %s does not exist", subject))
 		}
 
 		return nil, fmt.Errorf("%w: failed to get user with subject %s", err, subject)
-	}
-
-	if unikornv1.NormalizeSubject(user.Spec.Subject) != unikornv1.NormalizeSubject(subject) {
-		return nil, fmt.Errorf("%w: canonical user subject does not match", coreerrors.ErrConsistency)
 	}
 
 	return user, nil
