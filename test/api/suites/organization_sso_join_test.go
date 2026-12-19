@@ -260,6 +260,28 @@ var _ = Describe("Organization SSO join", Serial, func() {
 
 				err = kube.Get(ctx, types.NamespacedName{Namespace: identityNamespace, Name: unikornv1.GlobalUserName(refused)}, &unikornv1.User{})
 				Expect(kerrors.IsNotFound(err)).To(BeTrue(), "the refused join must not write a user: %v", err)
+
+				// Name-independent checks: a user stored under any other name
+				// would pass the lookup above.
+				stored := &unikornv1.UserList{}
+				Expect(kube.List(ctx, stored, kubeclient.InNamespace(identityNamespace))).To(Succeed())
+
+				storedSubjects := make([]string, 0, len(stored.Items))
+				for _, user := range stored.Items {
+					storedSubjects = append(storedSubjects, user.Spec.Subject)
+				}
+
+				Expect(storedSubjects).NotTo(ContainElement(refused))
+
+				members, err := adminClient.ListUsers(ctx, config.OrgID)
+				Expect(err).NotTo(HaveOccurred())
+
+				memberSubjects := make([]string, 0, len(members))
+				for _, orgUser := range members {
+					memberSubjects = append(memberSubjects, orgUser.Spec.Subject)
+				}
+
+				Expect(memberSubjects).NotTo(ContainElement(refused))
 			})
 		})
 	})
