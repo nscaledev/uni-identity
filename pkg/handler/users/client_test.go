@@ -723,7 +723,7 @@ func TestClient_Update(t *testing.T) {
 		err := patchFailure(t, kerrors.NewConflict(schema.GroupResource{Group: "unikorn-cloud.org", Resource: "groups"}, groupAlphaID, errGroupPatch))
 		require.Error(t, err)
 		require.True(t, errors.IsConflict(err))
-		assert.Equal(t, "the requested resource already exists", err.Error())
+		assert.Equal(t, errors.HTTPConflict().Error(), err.Error())
 	})
 
 	t.Run("answers a server error for a group that went away during the patch", func(t *testing.T) {
