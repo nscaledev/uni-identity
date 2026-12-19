@@ -551,6 +551,17 @@ var _ = Describe("The SSO join route", func() {
 				Expect(primaries[0].ObjectID).To(Equal(sso.ID(joinOrganizationID())))
 				Expect(primaries[0].ObjectName).To(Equal(joinSubject))
 			})
+
+			It("joins through a record in any state with no connection", func() {
+				record := joinRecord(ssoUserGroup)
+				record.Spec.State = unikornv1.OrganizationSSOStateNone
+				record.Spec.ConnectionID = nil
+				f := newJoinFixture(nil, nil, joinEstate(record)...)
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(joinRead(w).Spec.GroupIDs).To(ConsistOf(ssoUserGroup))
+			})
 		})
 
 		Describe("Given a group of another organization that holds the subject", func() {
@@ -689,6 +700,18 @@ var _ = Describe("The SSO join route", func() {
 				after := f.memberList()
 				Expect(after).To(HaveLen(1))
 				Expect(after[0].ResourceVersion).To(Equal(before[0].ResourceVersion))
+			})
+
+			It("answers 200 for a member when the default group cannot be granted", func() {
+				user := joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive)
+				f := newJoinFixture(nil, []client.Object{user},
+					joinEstate(joinRecord(ssoAdministratorGroup), user, joinMember(joinUserName(), unikornv1.UserStateActive),
+						joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+				Expect(joinRead(w).Spec.GroupIDs).To(Equal(openapi.GroupIDs{ssoRegionWriterGroup}))
+				Expect(joinHasSubject(f.group(ssoAdministratorGroup))).To(BeFalse())
 			})
 
 			It("changes nothing for a suspended member", func() {
@@ -912,6 +935,23 @@ var _ = Describe("The SSO join route", func() {
 				Expect(joinHasSubject(group)).To(BeFalse())
 			})
 
+			It("answers 409 when another group that holds the person changes after the list", func() {
+				var f *joinFixture
+
+				funcs := joinAfterGroupList(func() {
+					group := f.group(ssoRegionWriterGroup)
+					group.Annotations = map[string]string{"example.com/changed": "true"}
+					Expect(f.live.Update(context.Background(), group)).To(Succeed())
+				})
+				f = newJoinFixture(funcs, nil, joinEstate(joinRecord(ssoUserGroup),
+					joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
+
+				out := joinRequireError(joinSend(f), http.StatusConflict, coreopenapi.Conflict)
+				Expect(out.ErrorDescription).To(Equal(joinConflictDescription))
+				Expect(f.memberList()).To(BeEmpty())
+				Expect(joinHasSubject(f.group(ssoRegionWriterGroup))).To(BeTrue())
+			})
+
 			It("answers 409 when a group goes away after the list", func() {
 				notFound := kerrors.NewNotFound(joinGroupResource(), ssoUserGroup)
 				f := newJoinFixture(joinFailPatch(ssoUserGroup, notFound), nil, joinEstate(joinRecord(ssoUserGroup))...)
@@ -1069,6 +1109,18 @@ var _ = Describe("The SSO join route", func() {
 				w, f := call(joinImpersonatedService)
 				Expect(joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden).ErrorDescription).To(Equal(joinNoImpersonationDescription))
 				f.requireNoUser()
+			})
+
+			It("states the join decision before it refuses a caller that is not a system account", func() {
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w, recorder := joinCall(f, joinDirectUser, joinAllowedACL(), ssoOrganization, joinBody(joinSubject))
+				joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden)
+
+				primaries := authz.Primaries(recorder.Decisions())
+				Expect(primaries).To(HaveLen(1))
+				Expect(primaries[0].Operation.Action).To(Equal("join"))
+				Expect(primaries[0].ObjectID).To(Equal(sso.ID(joinOrganizationID())))
 			})
 
 			It("refuses a direct user", func() {

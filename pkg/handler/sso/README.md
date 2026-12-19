@@ -40,9 +40,9 @@ The answers are:
 - 200 with the member: the person is a member already. Nothing changes.
   Another request that wins a race for the same person also gives 200, from
   a fresh read.
-- 400: the body is not valid, or the subject check fails. A call with the
-  impersonation signal and no actor also gets 400, from the request
-  middleware.
+- 400: the body is not valid, or the subject check fails. A system call with
+  no `X-Principal` header, and a call with the impersonation signal and no
+  actor, also get 400, from the request middleware.
 - 401: the credentials are missing or not valid.
 - 403: the scope check fails, the caller is not a system account, or the call
   carries an impersonation signal. A caller that is not a system account gets
@@ -233,7 +233,8 @@ the actor of its record is the calling system account only.
   patch removes the subject and the user ID. A change to any of these
   groups, or a delete of one of these groups, gives 409. The join then
   writes nothing more. A change to a group that the join does not patch does
-  not stop the join. The join cannot stop a change after its patch.
+  not stop the join. The join cannot stop a change after its patch. So the
+  status and the group IDs of the join answer can be wrong for this person.
 - Concurrent first joins into one organization patch the one default group.
   Each request that loses the lock gets 409.
 - Each join lists the groups of the organization. Its cost grows with the
@@ -255,7 +256,7 @@ the actor of its record is the calling system account only.
   the size: the entry has the folded address twice and the issuer URL, and the
   user ID is a UUID. This is about 200 bytes for each member. The API server
   refuses an object above its size limit, about 1.5 MiB in etcd by default.
-  So the default group holds some thousands of members at most. Past that
+  So the default group holds approximately 7,000 members at most. Past that
   size, each first join answers 500.
 
 A join can fail between the patch of the default group and the create of the
@@ -267,9 +268,9 @@ succeeds.
 That leftover entry grants nothing through tokens. Tokens read organizations
 from active `OrganizationUser` records only. An impersonated call takes its
 organization list from the `X-Principal` header of the system account
-(`getSystemAccountACL` in [`pkg/rbac`](../../rbac/rbac.go)). So the entry also
-grants nothing only while system accounts send true organization IDs. This is
-existing trust in system accounts, not new access.
+(`getSystemAccountACL` in [`pkg/rbac`](../../rbac/rbac.go)). An impersonated
+call cannot use the entry while system accounts send true organization IDs.
+This is existing trust in system accounts, not new access.
 
 ## Related Documentation
 
