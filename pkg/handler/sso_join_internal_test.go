@@ -60,6 +60,8 @@ const (
 
 	joinNoImpersonationDescription = "the SSO join must come from a system account on its own authority, with no impersonation"
 	joinConflictDescription        = "a group of the organization changed during the join: send the join again"
+	joinRefusedDescription         = "the organization has no default group that the join can grant"
+	joinNotSystemDescription       = "the SSO API admits only a system account whose role holds the SSO scope"
 )
 
 func TestSSOJoin(t *testing.T) {
@@ -308,7 +310,7 @@ func joinRequireError(w *httptest.ResponseRecorder, status int, code coreopenapi
 
 func joinRequireRefused(w *httptest.ResponseRecorder) {
 	out := joinRequireError(w, http.StatusUnprocessableEntity, coreopenapi.UnprocessableContent)
-	Expect(out.ErrorDescription).To(Equal(sso.JoinGroupDescription))
+	Expect(out.ErrorDescription).To(Equal(joinRefusedDescription))
 }
 
 func (f *joinFixture) group(id string) *unikornv1.Group {
@@ -316,6 +318,13 @@ func (f *joinFixture) group(id string) *unikornv1.Group {
 	Expect(f.live.Get(context.Background(), client.ObjectKey{Namespace: ssoOrganizationNamespace, Name: id}, group)).To(Succeed())
 
 	return group
+}
+
+func (f *joinFixture) groupList() []unikornv1.Group {
+	list := &unikornv1.GroupList{}
+	Expect(f.live.List(context.Background(), list, client.InNamespace(ssoOrganizationNamespace))).To(Succeed())
+
+	return list.Items
 }
 
 func (f *joinFixture) memberList() []unikornv1.OrganizationUser {
@@ -356,8 +365,8 @@ func (f *joinFixture) addCarol(groupID string) {
 	Expect(f.live.Update(context.Background(), group)).To(Succeed())
 }
 
-func (f *joinFixture) addMember(state unikornv1.UserState) {
-	Expect(f.live.Create(context.Background(), joinMember(joinUserName(), state))).To(Succeed())
+func (f *joinFixture) addMember() {
+	Expect(f.live.Create(context.Background(), joinMember(joinUserName(), unikornv1.UserStateActive))).To(Succeed())
 }
 
 func isGroupList(list client.ObjectList) bool {
@@ -457,6 +466,7 @@ var _ = Describe("The SSO join route", func() {
 
 				w := joinSend(f)
 				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(w.Header().Get("Cache-Control")).To(Equal("no-cache"))
 
 				out := joinRead(w)
 				Expect(out.Metadata.Id).To(Equal(joinMemberName()))
@@ -517,17 +527,18 @@ var _ = Describe("The SSO join route", func() {
 				var f *joinFixture
 
 				funcs := joinCreateHook(&unikornv1.OrganizationUser{}, func() {
-					f.addMember(unikornv1.UserStateActive)
+					f.addMember()
 					f.addCarol(ssoRegionWriterGroup)
 				})
 				f = newJoinFixture(funcs, nil, joinEstate(joinRecord(ssoUserGroup))...)
 
 				w := joinSend(f)
 				Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+				Expect(w.Header().Get("Cache-Control")).To(Equal("no-cache"))
 				Expect(joinRead(w).Spec.GroupIDs).To(ConsistOf(ssoUserGroup, ssoRegionWriterGroup))
 			})
 
-			It("audits the SSO record and the folded subject in the decision", func() {
+			It("names the SSO record and the folded subject in the audit decision", func() {
 				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup))...)
 
 				w, recorder := joinCall(f, joinSystem, joinAllowedACL(), ssoOrganization, joinBody("Carol@Example.COM"))
@@ -539,6 +550,58 @@ var _ = Describe("The SSO join route", func() {
 				Expect(primaries[0].Operation.Access).To(Equal(openapi.Create))
 				Expect(primaries[0].ObjectID).To(Equal(sso.ID(joinOrganizationID())))
 				Expect(primaries[0].ObjectName).To(Equal(joinSubject))
+			})
+		})
+
+		Describe("Given a group of another organization that holds the subject", func() {
+			It("leaves the foreign group unchanged", func() {
+				otherID, err := ids.ParseOrganizationID(ssoOtherOrganization)
+				Expect(err).NotTo(HaveOccurred())
+
+				foreign := ssoForeignGroupObject()
+				foreign.Spec.Subjects = []unikornv1.GroupSubject{{ID: joinSubject, Email: joinSubject, Issuer: joinIssuer}}
+				foreign.Spec.UserIDs = []string{users.OrganizationUserName(otherID, joinUserName())}
+
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup), foreign)...)
+
+				before := &unikornv1.Group{}
+				Expect(f.live.Get(context.Background(), client.ObjectKeyFromObject(foreign), before)).To(Succeed())
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(joinRead(w).Spec.GroupIDs).To(ConsistOf(ssoUserGroup))
+
+				after := &unikornv1.Group{}
+				Expect(f.live.Get(context.Background(), client.ObjectKeyFromObject(foreign), after)).To(Succeed())
+				Expect(after.Spec.Subjects).To(Equal(before.Spec.Subjects))
+				Expect(after.Spec.UserIDs).To(Equal(before.Spec.UserIDs))
+				Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
+			})
+		})
+
+		Describe("Given a default group that is the first listed group", func() {
+			It("grants the default group when it is the first of the list", func() {
+				const firstGroup = "00000000-0000-4000-8000-000000000001"
+
+				f := newJoinFixture(nil, nil, joinEstate(joinRecord(firstGroup), ssoGroup(firstGroup, ssoUserRole))...)
+				Expect(f.groupList()[0].Name).To(Equal(firstGroup))
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(joinRead(w).Spec.GroupIDs).To(ConsistOf(firstGroup))
+			})
+		})
+
+		Describe("Given a legacy User under a random name", func() {
+			It("joins the legacy User and creates no second User", func() {
+				legacy := joinUser("legacy-carol-0001", joinSubject, unikornv1.UserStateActive)
+				f := newJoinFixture(nil, []client.Object{legacy}, joinEstate(joinRecord(ssoUserGroup), legacy)...)
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(joinRead(w).Metadata.Id).To(Equal(users.OrganizationUserName(joinOrganizationID(), legacy.Name)))
+				Expect(f.userList()).To(HaveLen(1))
+				Expect(f.memberList()).To(HaveLen(1))
 			})
 		})
 
@@ -607,9 +670,11 @@ var _ = Describe("The SSO join route", func() {
 						joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
 
 				versions := map[string]string{}
-				for _, id := range []string{ssoUserGroup, ssoAdministratorGroup, ssoRegionWriterGroup} {
-					versions[id] = f.group(id).ResourceVersion
+				for _, group := range f.groupList() {
+					versions[group.Name] = group.ResourceVersion
 				}
+
+				Expect(versions).NotTo(BeEmpty())
 
 				before := f.memberList()
 
@@ -679,7 +744,7 @@ var _ = Describe("The SSO join route", func() {
 
 				funcs := joinCreateHook(&unikornv1.User{}, func() {
 					Expect(f.live.Create(context.Background(), joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive))).To(Succeed())
-					f.addMember(unikornv1.UserStateActive)
+					f.addMember()
 					f.addCarol(ssoRegionWriterGroup)
 				})
 				f = newJoinFixture(funcs, nil, joinEstate(joinRecord(ssoUserGroup))...)
@@ -698,7 +763,7 @@ var _ = Describe("The SSO join route", func() {
 
 				user := joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive)
 				funcs := joinBeforeGroupList(func() {
-					f.addMember(unikornv1.UserStateActive)
+					f.addMember()
 					f.addCarol(ssoRegionWriterGroup)
 				})
 				f = newJoinFixture(funcs, []client.Object{user}, joinEstate(joinRecord(ssoUserGroup), user)...)
@@ -706,6 +771,44 @@ var _ = Describe("The SSO join route", func() {
 				w := joinSend(f)
 				Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
 				Expect(joinRead(w).Spec.GroupIDs).To(ContainElement(ssoRegionWriterGroup))
+				Expect(joinHasSubject(f.group(ssoRegionWriterGroup))).To(BeTrue())
+			})
+		})
+
+		Describe("Given a membership read that fails", func() {
+			failMembers := func(funcs *interceptor.Funcs) *interceptor.Funcs {
+				funcs.List = func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*unikornv1.OrganizationUserList); ok {
+						return errSSOStoreUnavailable
+					}
+
+					return c.List(ctx, list, opts...)
+				}
+
+				return funcs
+			}
+
+			It("answers 500 and keeps the groups of a member whose membership read fails", func() {
+				user := joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive)
+				f := newJoinFixture(failMembers(&interceptor.Funcs{}), []client.Object{user},
+					joinEstate(joinRecord(ssoUserGroup), user, joinMember(joinUserName(), unikornv1.UserStateActive),
+						joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
+
+				joinRequireError(joinSend(f), http.StatusInternalServerError, coreopenapi.ServerError)
+				Expect(joinHasSubject(f.group(ssoRegionWriterGroup))).To(BeTrue())
+			})
+
+			It("answers 500 and keeps the groups when the check after another create fails", func() {
+				var f *joinFixture
+
+				funcs := joinCreateHook(&unikornv1.User{}, func() {
+					Expect(f.live.Create(context.Background(), joinUser(joinUserName(), joinSubject, unikornv1.UserStateActive))).To(Succeed())
+					f.addMember()
+				})
+				f = newJoinFixture(failMembers(funcs), nil,
+					joinEstate(joinRecord(ssoUserGroup), joinGroupHolding(ssoRegionWriterGroup, joinUserName(), ssoRegionWriterRole))...)
+
+				joinRequireError(joinSend(f), http.StatusInternalServerError, coreopenapi.ServerError)
 				Expect(joinHasSubject(f.group(ssoRegionWriterGroup))).To(BeTrue())
 			})
 		})
@@ -735,6 +838,7 @@ var _ = Describe("The SSO join route", func() {
 			It("refuses a default group whose role grants more than read at the join", func() {
 				writer := ssoRole(ssoUserRole, "reader", unikornv1.RoleScopes{
 					Organization: []unikornv1.RoleScope{{Name: "identity:organizations", Operations: []unikornv1.Operation{unikornv1.Read, unikornv1.Update}}},
+					Project:      []unikornv1.RoleScope{{Name: "identity:projects", Operations: []unikornv1.Operation{unikornv1.Read}}},
 				})
 				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoUserGroup), writer)...)
 
@@ -754,6 +858,22 @@ var _ = Describe("The SSO join route", func() {
 				f := newJoinFixture(nil, nil, joinEstate(joinRecord(ssoDanglingGroup))...)
 
 				joinRequireRefused(joinSend(f))
+				f.requireNoUser()
+			})
+
+			It("answers 500 when the read of the default group role fails", func() {
+				funcs := &interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if _, ok := obj.(*unikornv1.Role); ok && key.Name == ssoUserRole {
+							return errSSOStoreUnavailable
+						}
+
+						return c.Get(ctx, key, obj, opts...)
+					},
+				}
+				f := newJoinFixture(funcs, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				joinRequireError(joinSend(f), http.StatusInternalServerError, coreopenapi.ServerError)
 				f.requireNoUser()
 			})
 
@@ -953,13 +1073,13 @@ var _ = Describe("The SSO join route", func() {
 
 			It("refuses a direct user", func() {
 				w, f := call(joinDirectUser)
-				joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden)
+				Expect(joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden).ErrorDescription).To(Equal(joinNotSystemDescription))
 				f.requireNoUser()
 			})
 
 			It("refuses a service account", func() {
 				w, f := call(joinServiceAccount)
-				joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden)
+				Expect(joinRequireError(w, http.StatusForbidden, coreopenapi.Forbidden).ErrorDescription).To(Equal(joinNotSystemDescription))
 				f.requireNoUser()
 			})
 		})
