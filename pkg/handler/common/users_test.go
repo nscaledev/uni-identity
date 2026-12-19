@@ -182,6 +182,7 @@ func TestGetUserBySubject(t *testing.T) {
 
 		_, err := common.GetUserBySubject(t.Context(), users, live, "identity", subject)
 		require.True(t, kerrors.IsNotFound(err), "got %v", err)
+		require.IsType(t, &kerrors.StatusError{}, err)
 		require.Equal(t, 1, gets)
 	})
 
