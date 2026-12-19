@@ -67,8 +67,10 @@ the organization of the path as the owner. The connection is the
 `connectionId` of the record.
 
 An impersonated GET returns the record without `status.connection`. It lists
-no records and does not call `Evaluate`. The reach names organizations on
-which the impersonated principal can hold no grant.
+no records and does not call `Evaluate`. The served IDs are already in
+`sharedWithOrganizationIDs` of the record. The reach also tells whether the
+record of each of those organizations names the connection, and its state.
+The impersonated principal can hold no grant on those organizations.
 
 - `state` is `on` or `off`.
 - `organizations` lists each served organization with the state of its own
@@ -190,8 +192,9 @@ The caller guard (`AllowCaller`) runs after the scope check and before any looku
   intended org-service join can read the default group on its own authority.
 - An impersonated `GET` returns the record without `status.connection`. Its
   scope check looks at the organization of the path only. The reach would
-  show served organizations on which the impersonated principal holds no
-  grant. Only a system-account `GET` with no impersonation carries the reach.
+  show the record state of other organizations, on which the impersonated
+  principal can hold no grant. Only a system-account `GET` with no
+  impersonation carries the reach.
 - Every other caller, a direct user or service account included, gets 403.
 
 A human grant takes effect only inside an impersonated system-account call.

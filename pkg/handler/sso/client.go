@@ -354,10 +354,10 @@ func (c *Client) get(ctx context.Context, organization *organizations.Meta) (*un
 
 // Get returns the record and its entity tag.  A system account GET on its own
 // authority also returns the reach of the connection with the organization as
-// the owner.  An impersonated GET does not: the reach names organizations on
-// which the impersonated principal may hold no grant.  Get never returns a
-// virtual empty record: 404 means that the organization does not exist, is
-// not provisioned or has no record.
+// the owner.  An impersonated GET does not: the reach shows the record state
+// of other organizations, on which the impersonated principal may hold no
+// grant.  Get never returns a virtual empty record: 404 means that the
+// organization does not exist, is not provisioned or has no record.
 func (c *Client) Get(ctx context.Context, organizationID ids.OrganizationID) (*openapi.OrganizationSSORead, string, error) {
 	organization, err := c.organization(ctx, organizationID)
 	if err != nil {
