@@ -247,17 +247,19 @@ the actor of its record is the calling system account only.
 - A subject that matches more than one `User` gets 500 at each join. An
   operator must remove the extra `User`.
 - Only the cache finds a `User` with a random name from an older release.
-  When the cache lags, the join misses it and creates a second `User`.
+  When the cache lags, the join misses it and creates a second `User`. The
+  join then removes the other groups of the member in this organization.
+  Login resolves the new `User`, so the other memberships of the person stop
+  working.
 - After a 201, the organizations of a token lag the watch of the cache. An
   ACL that identity cached for the person before the join lags up to
   `--acl-cache-timeout` more.
 - Every member that the join adds goes into the one default group. A group
-  stores a subject entry and a user ID for each member. The `Group` type shows
-  the size: the entry has the folded address twice and the issuer URL, and the
-  user ID is a UUID. This is about 200 bytes for each member. The API server
-  refuses an object above its size limit, about 1.5 MiB in etcd by default.
-  So the default group holds approximately 7,000 members at most. Past that
-  size, each first join answers 500.
+  stores a subject entry and a user ID for each member. The entry holds the
+  folded address twice and the issuer URL, and the user ID is a UUID. So the
+  group grows with each join. The API server refuses an object above its size
+  limit, which is 1.5 MiB in etcd by default. When the default group reaches
+  that limit, each first join answers 500.
 
 A join can fail between the patch of the default group and the create of the
 `OrganizationUser`. The group then keeps a subject entry and a user ID for a

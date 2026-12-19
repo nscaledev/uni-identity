@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+//nolint:revive // dot imports are the standard Ginkgo DSL
 package sso
 
 import (
@@ -21,30 +22,39 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 var errStoreDown = errors.New("store down")
 
-// TestRefusedDefaultGroup pins which errors are a refusal of the default-group
-// rule and which are a failed read.
-func TestRefusedDefaultGroup(t *testing.T) {
+func TestSSOInternal(t *testing.T) {
 	t.Parallel()
 
-	for _, tt := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{name: "group not found", err: fmt.Errorf("%w: x", ErrGroupNotFound), want: true},
-		{name: "role unresolved", err: fmt.Errorf("%w: x", ErrRoleUnresolved), want: true},
-		{name: "role not read only", err: fmt.Errorf("%w: x", ErrRoleNotReadOnly), want: true},
-		{name: "failed read", err: errStoreDown, want: false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			require.Equal(t, tt.want, refusedDefaultGroup(tt.err))
-		})
-	}
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "SSO Internal Suite")
 }
+
+var _ = Describe("The default-group refusal", func() {
+	Context("When the default-group rule refuses the group", func() {
+		Describe("Given a cause of the rule", func() {
+			DescribeTable("reports a refusal",
+				func(err error) {
+					Expect(refusedDefaultGroup(err)).To(BeTrue())
+				},
+				Entry("for a record with no default group", ErrNoDefaultGroup),
+				Entry("for a group that is not in the organization", fmt.Errorf("%w: x", ErrGroupNotFound)),
+				Entry("for a role that does not resolve", fmt.Errorf("%w: x", ErrRoleUnresolved)),
+				Entry("for a role that grants more than read", fmt.Errorf("%w: x", ErrRoleNotReadOnly)),
+			)
+		})
+	})
+
+	Context("When a read fails", func() {
+		Describe("Given an error of the store", func() {
+			It("reports no refusal", func() {
+				Expect(refusedDefaultGroup(errStoreDown)).To(BeFalse())
+			})
+		})
+	})
+})

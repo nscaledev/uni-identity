@@ -149,8 +149,8 @@ rules hold for it:
 - The person leaves every other group.
 - The group always gets a patch, also when the membership does not change.
   So the lock on the listed group catches a change after the list.
-- A group patch that finds the group changed answers 409 in both modes. A
-  patch that finds the group gone answers 409 in join mode only.
+- A group patch that finds the group changed answers 409. A patch that finds
+  the group gone answers 409 for the join, and 500 for the users route.
 - A missing `User` is created first, active, on its deterministic name.
 - The `OrganizationUser` is created last, active. A join that fails earlier
   grants nothing, and the caller can send it again.

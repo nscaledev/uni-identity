@@ -264,11 +264,13 @@ func joinBody(subject string) string {
 func joinCall(f *joinFixture, caller joinCaller, acl *openapi.Acl, organization, body string) (*httptest.ResponseRecorder, *authz.Recorder) {
 	ctx, recorder := joinContext(caller, acl)
 
-	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/organizations/"+organization+"/sso/join", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-
 	organizationID, err := ids.ParseOrganizationID(organization)
 	Expect(err).NotTo(HaveOccurred())
+
+	r, err := openapi.NewPostApiV1OrganizationsOrganizationIDSsoJoinRequestWithBody(joinIssuer, organizationID, "application/json", strings.NewReader(body))
+	Expect(err).NotTo(HaveOccurred())
+
+	r = r.WithContext(ctx)
 
 	w := httptest.NewRecorder()
 	f.h.PostApiV1OrganizationsOrganizationIDSsoJoin(w, r, organizationID)
@@ -480,6 +482,16 @@ var _ = Describe("The SSO join route", func() {
 				organizationIDs, err := userdb.NewUserDatabase(f.live, ssoIdentityNamespace).GetOrganizationIDsForUser(context.Background(), stored)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(organizationIDs).To(ContainElement(ssoOrganization))
+			})
+
+			It("lists the groups of the organization once", func() {
+				groupLists := 0
+				f := newJoinFixture(joinBeforeGroupList(func() { groupLists++ }), nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				w := joinSend(f)
+				Expect(w.Code).To(Equal(http.StatusCreated), w.Body.String())
+				Expect(joinRead(w).Spec.GroupIDs).To(ConsistOf(ssoUserGroup))
+				Expect(groupLists).To(Equal(1))
 			})
 
 			It("writes both halves of the membership into the default group", func() {
@@ -995,6 +1007,23 @@ var _ = Describe("The SSO join route", func() {
 				Expect(f.userList()).To(HaveLen(1))
 				Expect(f.group(ssoUserGroup).Spec.Subjects).To(HaveLen(1))
 			})
+
+			It("answers 500 for a User on the deterministic name that holds another subject", func() {
+				var f *joinFixture
+
+				funcs := joinCreateHook(&unikornv1.User{}, func() {
+					Expect(f.live.Create(context.Background(), joinUser(joinUserName(), "mallory@example.com", unikornv1.UserStateActive))).To(Succeed())
+				})
+				f = newJoinFixture(funcs, nil, joinEstate(joinRecord(ssoUserGroup))...)
+
+				joinRequireError(joinSend(f), http.StatusInternalServerError, coreopenapi.ServerError)
+				Expect(f.memberList()).To(BeEmpty())
+
+				for _, group := range []string{ssoUserGroup, ssoAdministratorGroup, ssoRegionWriterGroup} {
+					Expect(f.group(group).Spec.Subjects).To(BeEmpty())
+					Expect(f.group(group).Spec.UserIDs).NotTo(ContainElement(joinMemberName()))
+				}
+			})
 		})
 	})
 
@@ -1147,16 +1176,15 @@ var _ = Describe("The SSO join route", func() {
 					{Name: ssoEndpointName, Operations: openapi.AclOperations{openapi.Create}},
 				}}
 
-				body, err := json.Marshal(openapi.UserWrite{Spec: openapi.UserSpec{
+				ctx, _ := joinContext(joinSystem, acl)
+				r, err := openapi.NewPostApiV1OrganizationsOrganizationIDUsersRequest(joinIssuer, joinOrganizationID(), openapi.UserWrite{Spec: openapi.UserSpec{
 					Subject:  joinSubject,
 					State:    openapi.Active,
 					GroupIDs: openapi.GroupIDs{ssoUserGroup},
 				}})
 				Expect(err).NotTo(HaveOccurred())
 
-				ctx, _ := joinContext(joinSystem, acl)
-				r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/organizations/"+ssoOrganization+"/users", strings.NewReader(string(body)))
-				r.Header.Set("Content-Type", "application/json")
+				r = r.WithContext(ctx)
 
 				w := httptest.NewRecorder()
 				f.h.PostApiV1OrganizationsOrganizationIDUsers(w, r, joinOrganizationID())
