@@ -39,6 +39,7 @@ import (
 )
 
 var errCacheUnavailable = errors.New("cache unavailable")
+var errLiveUnavailable = errors.New("live unavailable")
 
 // TestGetUserByName pins the order: cache first, one live Get only on a miss,
 // and NotFound when both miss.
@@ -211,6 +212,21 @@ func TestGetUserBySubject(t *testing.T) {
 		require.ErrorIs(t, err, errCacheUnavailable)
 		require.False(t, kerrors.IsNotFound(err))
 		require.Equal(t, 0, gets)
+	})
+
+	t.Run("live read failure other than NotFound is wrapped", func(t *testing.T) {
+		t.Parallel()
+
+		cache := userdbtest.NewClientBuilder(scheme).Build()
+		live := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+				return errLiveUnavailable
+			},
+		}).Build()
+
+		_, err := common.GetUserBySubject(t.Context(), userdb.NewUserDatabase(cache, "identity"), live, "identity", subject)
+		require.ErrorIs(t, err, errLiveUnavailable)
+		require.False(t, kerrors.IsNotFound(err))
 	})
 
 	t.Run("live record holding another subject is a consistency error", func(t *testing.T) {

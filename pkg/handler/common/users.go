@@ -63,9 +63,10 @@ func GetUserByName(ctx context.Context, cache, live client.Reader, namespace, na
 // userdb.ErrUserNotFound is a cache miss.  A subject that matches more than one
 // User gives a consistency error, and any other cache error is returned with no
 // live Get, so a caller never takes a failed lookup for an absent User.  A miss
-// in both returns the live NotFound error, so callers test it with
-// kerrors.IsNotFound.  A record at the deterministic name whose subject does not
-// fold to the same value gives a consistency error.
+// in both returns the live NotFound error unchanged, so callers test it with
+// kerrors.IsNotFound.  A live read failure other than NotFound is wrapped.  A
+// record at the deterministic name whose subject does not fold to the same value
+// gives a consistency error.
 func GetUserBySubject(ctx context.Context, users *userdb.UserDatabase, live client.Reader, namespace, subject string) (*unikornv1.User, error) {
 	user, err := users.GetUser(ctx, subject)
 	if err == nil {
@@ -83,7 +84,11 @@ func GetUserBySubject(ctx context.Context, users *userdb.UserDatabase, live clie
 	user = &unikornv1.User{}
 
 	if err := live.Get(ctx, client.ObjectKey{Namespace: namespace, Name: unikornv1.GlobalUserName(subject)}, user); err != nil {
-		return nil, err
+		if kerrors.IsNotFound(err) {
+			return nil, err
+		}
+
+		return nil, fmt.Errorf("%w: failed to get user with subject %s", err, subject)
 	}
 
 	if unikornv1.NormalizeSubject(user.Spec.Subject) != unikornv1.NormalizeSubject(subject) {

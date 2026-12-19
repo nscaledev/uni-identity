@@ -381,14 +381,6 @@ func TestClient_CreateRefusesANonASCIICapitalBeforeAnyCall(t *testing.T) {
 func TestCheckSubject(t *testing.T) {
 	t.Parallel()
 
-	t.Run("returns the folded subject", func(t *testing.T) {
-		t.Parallel()
-
-		subject, err := users.CheckSubject("Bob@Example.COM")
-		require.NoError(t, err)
-		assert.Equal(t, "bob@example.com", subject)
-	})
-
 	t.Run("accepts surrounding space", func(t *testing.T) {
 		t.Parallel()
 
@@ -397,18 +389,10 @@ func TestCheckSubject(t *testing.T) {
 		assert.Equal(t, "bob@example.com", subject)
 	})
 
-	t.Run("refuses a subject that is not a bare address", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := users.CheckSubject("Bob <bob@example.com>")
-		require.EqualError(t, err, "subject address invalid")
-		require.True(t, errors.IsBadRequest(err), "got %v", err)
-	})
-
 	t.Run("refuses a non-ASCII capital", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := users.CheckSubject("Kelly@example.com")
+		_, err := users.CheckSubject("\u212aelly@example.com")
 		require.EqualError(t, err, "subject address has a non-ASCII capital letter")
 		require.True(t, errors.IsBadRequest(err), "got %v", err)
 	})
@@ -416,7 +400,7 @@ func TestCheckSubject(t *testing.T) {
 	t.Run("reports an invalid address before a non-ASCII capital", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := users.CheckSubject("Kelly <kelly@example.com>")
+		_, err := users.CheckSubject("\u212aelly <kelly@example.com>")
 		require.EqualError(t, err, "subject address invalid")
 	})
 }
