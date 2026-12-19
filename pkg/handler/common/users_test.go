@@ -226,6 +226,7 @@ func TestGetUserBySubject(t *testing.T) {
 
 		_, err := common.GetUserBySubject(t.Context(), userdb.NewUserDatabase(cache, "identity"), live, "identity", subject)
 		require.ErrorIs(t, err, errLiveUnavailable)
+		require.ErrorContains(t, err, subject)
 		require.False(t, kerrors.IsNotFound(err))
 	})
 

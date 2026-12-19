@@ -327,6 +327,7 @@ func TestGroupSaveResolutionErrors(t *testing.T) {
 		contains   string
 		consistent bool
 		reference  bool
+		namedOnce  bool
 	}{
 		{
 			name: "unknown subject is 400 with the text clients see today",
@@ -346,6 +347,7 @@ func TestGroupSaveResolutionErrors(t *testing.T) {
 				seed(t, f.cache, testUser("legacy-1", bobSubject), testUser("legacy-2", bobSubject))
 			},
 			consistent: true,
+			namedOnce:  true,
 		},
 		{
 			name: "subject label naming another subject is 500",
@@ -403,6 +405,10 @@ func TestGroupSaveResolutionErrors(t *testing.T) {
 
 			if test.consistent {
 				require.ErrorIs(t, err, coreerrors.ErrConsistency)
+			}
+
+			if test.namedOnce {
+				assert.Equal(t, 1, strings.Count(err.Error(), bobSubject), err.Error())
 			}
 
 			if test.reference {

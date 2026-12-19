@@ -261,9 +261,9 @@ func principalSubjects(in []groupPrincipal) []unikornv1.GroupSubject {
 // common.GetUserBySubject, which reads the informer cache first and on a miss
 // makes one live Get at the deterministic name, so a User invited a moment ago
 // on another replica is found before the watch catches up.  It maps the NotFound
-// of a miss in both to 400 and returns any other error unchanged.  The cached User only supplies the key used to find
-// the OrganizationUser; that is read live and decides membership.  See the
-// README's "Subject Matching" section.
+// of a miss in both to 400 and returns any other error unchanged.  The cached
+// User only supplies the key used to find the OrganizationUser; that is read
+// live and decides membership.  See the README's "Subject Matching" section.
 func (c *Client) resolveUser(ctx context.Context, subject string) (*unikornv1.User, error) {
 	user, err := common.GetUserBySubject(ctx, c.users, c.client, c.namespace, subject)
 	if err != nil {
