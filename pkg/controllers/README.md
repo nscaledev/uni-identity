@@ -14,7 +14,8 @@ lifecycle semantics themselves. They are intentionally thin factories that:
 - register watches for the concrete resource type
 - register the local API scheme needed by that controller
 - register [controller metrics](./metrics/README.md) that identify the running
-  build and report leader-ready state
+  build and report leader-ready state, and (project controller) the held
+  project delete gauges
 
 The actual reconcile behaviour lives in the provisioners:
 

@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -146,8 +147,19 @@ var _ = Describe("Console Audit View Permissions", func() {
 					"audit token must not be able to grant administrator")
 				Expect(grantable).To(HaveKeyWithValue("user", false),
 					"audit token must not be able to grant user")
-				Expect(grantable).To(HaveKeyWithValue("project-administrator", false),
-					"audit token must not be able to grant project-administrator")
+				// Environments deployed before the role existed don't install it. Where it is installed
+				// (the administrator lists it), the auditor must see it too, as not grantable.
+				adminRoles, err := adminClient.ListRoles(ctx, config.OrgID)
+				Expect(err).NotTo(HaveOccurred())
+
+				if slices.ContainsFunc(adminRoles, func(role identityopenapi.RoleRead) bool {
+					return role.Metadata.Name == projectAdministratorRole
+				}) {
+					Expect(grantable).To(HaveKeyWithValue(projectAdministratorRole, false),
+						"audit token must see %s and must not be able to grant it", projectAdministratorRole)
+				} else {
+					Expect(grantable).NotTo(HaveKey(projectAdministratorRole))
+				}
 
 				GinkgoWriter.Printf("Audit: listed %d roles\n", len(roles))
 			})

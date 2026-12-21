@@ -122,7 +122,11 @@ direction would create an import cycle.
 
 The organization list itself, both its global and its membership branch, reads the read cache;
 see [`pkg/handler/organizations`](organizations/README.md). Every other handler reads through the
-direct client, so a resource API reads its own writes.
+direct client, so a resource API reads its own writes. The exception is
+member `User`s: a group save finds them in the read cache through `userdb`, and the organization user
+list reads them by name from it, each with one live `Get` on a miss. Both read the organization's
+`OrganizationUser`s live, once (see [`pkg/handler/groups`](groups/README.md) and
+[`pkg/handler/users`](users/README.md)).
 
 The step reads without a selector. The Quota, Allocation and Project lists come from the read
 cache with `UnsafeDisableDeepCopy`, because a direct read of every object of a kind on each

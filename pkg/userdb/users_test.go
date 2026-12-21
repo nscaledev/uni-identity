@@ -83,3 +83,19 @@ func TestGetUserRefusesAnAmbiguousFold(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "user-b", user.Name)
 }
+
+// TestGetUserReportsAnUnknownSubjectAsNotFound pins the sentinel callers map to
+// a 400, and that it still reads as an ErrResourceReference.
+func TestGetUserReportsAnUnknownSubjectAsNotFound(t *testing.T) {
+	t.Parallel()
+
+	s := runtime.NewScheme()
+	require.NoError(t, unikornv1.AddToScheme(s))
+
+	db := userdb.NewUserDatabase(userdbtest.NewClientBuilder(s).Build(), "userdb-test")
+
+	_, err := db.GetUser(t.Context(), "nobody@example.com")
+	require.ErrorIs(t, err, userdb.ErrUserNotFound)
+	require.ErrorIs(t, err, userdb.ErrResourceReference)
+	require.NotErrorIs(t, err, userdb.ErrAmbiguousSubject)
+}

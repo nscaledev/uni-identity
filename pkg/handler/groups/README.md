@@ -44,11 +44,26 @@ This compatibility behaviour is one of the main reasons the package is more than
 A group write folds the `id` and the `email` of each subject entry to canonical form before it
 removes duplicates, so two spellings of one address give one entry. An entry derived from a user ID
 carries the canonical form of the stored subject. To fill in the `UserIDs` counterpart,
-`findUserBySubject` finds the `User` for each subject at this deployment's issuer. It resolves the
-subject through [`MatchSubject`](../../apis/unikorn/v1alpha1/README.md#subject-matching), so a user
-stored in another case still resolves. If the subject folds onto two or more users and matches none
-exactly, the write fails with a consistency error. The scan reads every `User` from the API
-server.
+`resolveUser` finds the `User` for each subject at this deployment's issuer with
+`userdb.GetUser`, which reads the informer cache by name, then by index, and resolves through
+[`MatchSubject`](../../apis/unikorn/v1alpha1/README.md#subject-matching), so a user stored in
+another case still resolves. A save makes no live `User` `List`; the lookups are cache index reads.
+
+On a cache miss (`userdb.ErrUserNotFound`) the client makes one live `Get` at the deterministic name
+a `User` created through the API has, so a user invited a moment ago on another replica is found before the watch
+catches up. The record found must carry the same subject, or the write fails with a consistency
+error. A miss there too is a 400, "user with subject X does not exist". A subject that folds onto two
+or more users and matches none exactly, or two legacy records with the same exact subject, is a 500.
+Any other lookup error, such as a subject label or a deterministic name that names another subject,
+is also a 500.
+
+Membership is decided live. After every subject is resolved, one live `List` of the organization's
+`OrganizationUser`s, grouped by user label, gives each member's organization user. No `List` is made
+when no subject is at this issuer, and a bad subject is refused before it. A user with none is a 400,
+"not a member of this organization"; a user with more than one is a 500. A cached `User` name always
+means the same person (see the userdb README's "Readers"), so a stale cache can miss a user but never
+name the wrong one, unless a `User` is deleted or edited outside the API. The cached `User` only
+supplies the key used to find the `OrganizationUser`, which is read live and decides membership.
 
 ### Role Assignment Guard Rails
 

@@ -105,6 +105,22 @@ var _ = Describe("RBAC Enforcement", func() {
 			})
 		})
 
+		Describe("Given requests in a non-member organization", func() {
+			It("should be denied creating resources and reading users and quotas", func() {
+				Expect(config.UnauthorisedOrgID).NotTo(BeEmpty(),
+					"UNAUTHORISED_ORG_ID must be set by integration fixtures")
+
+				endpoints := api.NewEndpoints()
+				orgID := config.UnauthorisedOrgID
+
+				expectRequestForbidden(adminClient, "administrator", http.MethodPost, endpoints.ListGroups(orgID), api.NewGroupPayload().Build())
+				expectRequestForbidden(adminClient, "administrator", http.MethodPost, endpoints.ListProjects(orgID), api.NewProjectPayload().Build())
+				expectRequestForbidden(adminClient, "administrator", http.MethodPost, endpoints.ListServiceAccounts(orgID), api.NewServiceAccountPayload().Build())
+				expectRequestForbidden(adminClient, "administrator", http.MethodGet, endpoints.ListUsers(orgID), nil)
+				expectRequestForbidden(adminClient, "administrator", http.MethodGet, endpoints.GetQuotas(orgID), nil)
+			})
+		})
+
 		Describe("Given a request to list roles", func() {
 			It("should return all roles in the organization with complete metadata", func() {
 				roles, err := adminClient.ListRoles(ctx, config.OrgID)

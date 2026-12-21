@@ -215,6 +215,7 @@ lint: $(GENDIR)
 	./test/load/lib_test.sh
 	./test/load/compare_test.sh
 	./test/api/skips_test.sh
+	./test/ci/record_development_test.sh
 
 # Validate the server OpenAPI schema is legit.
 .PHONY: validate
