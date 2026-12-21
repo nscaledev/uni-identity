@@ -64,15 +64,19 @@ type Client struct {
 	issuer common.IssuerValue
 	// client is the Kubernetes client.
 	client client.Client
+	// cache is the informer cache.  The organization user list reads each
+	// member's User from it, so it does not list every User.
+	cache client.Reader
 	// namespace is the namespace the identity service is running in.
 	namespace string
 }
 
 // New creates a new user client.
-func New(client client.Client, namespace string, issuer common.IssuerValue) *Client {
+func New(client client.Client, cache client.Reader, namespace string, issuer common.IssuerValue) *Client {
 	return &Client{
 		issuer:    issuer,
 		client:    client,
+		cache:     cache,
 		namespace: namespace,
 	}
 }
@@ -372,19 +376,18 @@ func convert(in *unikornv1.OrganizationUser, user *unikornv1.User, groups *uniko
 	return out
 }
 
-func convertList(in *unikornv1.OrganizationUserList, users *unikornv1.UserList, groups *unikornv1.GroupList) (openapi.Users, error) {
+// convertList converts the organization's members, each paired with its User
+// from users, keyed by user name.
+func convertList(in *unikornv1.OrganizationUserList, users map[string]*unikornv1.User, groups *unikornv1.GroupList) (openapi.Users, error) {
 	out := make(openapi.Users, len(in.Items))
 
 	for i := range in.Items {
-		index := slices.IndexFunc(users.Items, func(user unikornv1.User) bool {
-			return user.Name == in.Items[i].Labels[constants.UserLabel]
-		})
-
-		if index < 0 {
+		user, ok := users[in.Items[i].Labels[constants.UserLabel]]
+		if !ok {
 			return nil, fmt.Errorf("%w: failed to lookup user", coreerrors.ErrConsistency)
 		}
 
-		out[i] = *convert(&in.Items[i], &users.Items[index], groups)
+		out[i] = *convert(&in.Items[i], user, groups)
 	}
 
 	slices.SortStableFunc(out, func(a, b openapi.UserRead) int {
@@ -645,16 +648,15 @@ func (c *Client) List(ctx context.Context, organizationID ids.OrganizationID) (o
 		return nil, err
 	}
 
-	users := &unikornv1.UserList{}
-
-	if err := c.client.List(ctx, users, &client.ListOptions{Namespace: c.namespace}); err != nil {
-		return nil, fmt.Errorf("%w: failed to list users", err)
-	}
-
 	result := &unikornv1.OrganizationUserList{}
 
 	if err := c.client.List(ctx, result, &client.ListOptions{Namespace: organization.Namespace}); err != nil {
 		return nil, fmt.Errorf("%w: failed to list users", err)
+	}
+
+	users, err := c.membersUsers(ctx, result)
+	if err != nil {
+		return nil, err
 	}
 
 	groups, err := c.listGroups(ctx, organization)
@@ -663,6 +665,30 @@ func (c *Client) List(ctx context.Context, organizationID ids.OrganizationID) (o
 	}
 
 	return convertList(result, users, groups)
+}
+
+// membersUsers reads the User of each member, by name, from the cache with one
+// live Get on a miss.  A User missing from both is left out, and convertList
+// reports it.  See the README's "Read Model Aggregation" section.
+func (c *Client) membersUsers(ctx context.Context, members *unikornv1.OrganizationUserList) (map[string]*unikornv1.User, error) {
+	users := make(map[string]*unikornv1.User, len(members.Items))
+
+	for i := range members.Items {
+		name := members.Items[i].Labels[constants.UserLabel]
+
+		user, err := common.GetUserByName(ctx, c.cache, c.client, c.namespace, name)
+		if err != nil {
+			if kerrors.IsNotFound(err) {
+				continue
+			}
+
+			return nil, fmt.Errorf("%w: failed to get user", err)
+		}
+
+		users[name] = user
+	}
+
+	return users, nil
 }
 
 func (c *Client) patchOrganizationUser(ctx context.Context, updated, current *unikornv1.OrganizationUser) error {

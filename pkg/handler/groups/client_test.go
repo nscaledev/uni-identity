@@ -35,6 +35,8 @@ import (
 	"github.com/unikorn-cloud/identity/pkg/openapi"
 	"github.com/unikorn-cloud/identity/pkg/principal"
 	"github.com/unikorn-cloud/identity/pkg/rbac"
+	"github.com/unikorn-cloud/identity/pkg/userdb"
+	"github.com/unikorn-cloud/identity/pkg/userdb/userdbtest"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,7 +44,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -64,10 +66,10 @@ const (
 )
 
 // newContext creates a context with required authorization and principal info.
-func newContext(t *testing.T) context.Context {
-	t.Helper()
+func newContext(tb testing.TB) context.Context {
+	tb.Helper()
 
-	ctx := authorization.NewContext(t.Context(), &authorization.Info{
+	ctx := authorization.NewContext(tb.Context(), &authorization.Info{
 		Userinfo: &openapi.Userinfo{
 			Sub: "test-subject",
 		},
@@ -81,14 +83,27 @@ func newContext(t *testing.T) context.Context {
 }
 
 // setupTestClient creates a fake Kubernetes client with basic organization setup.
-func setupTestClient(t *testing.T) client.Client {
-	t.Helper()
+func setupTestClient(tb testing.TB) client.Client {
+	tb.Helper()
+
+	return setupTestClientWith(tb, nil)
+}
+
+// setupTestClientWith is setupTestClient with interceptors on the client, so a
+// test can count the calls a handler makes.
+func setupTestClientWith(tb testing.TB, funcs *interceptor.Funcs) client.Client {
+	tb.Helper()
 
 	scheme := runtime.NewScheme()
-	require.NoError(t, corev1.AddToScheme(scheme))
-	require.NoError(t, unikornv1.AddToScheme(scheme))
+	require.NoError(tb, corev1.AddToScheme(scheme))
+	require.NoError(tb, unikornv1.AddToScheme(scheme))
 
-	c := fake.NewClientBuilder().WithScheme(scheme).Build()
+	builder := userdbtest.NewClientBuilder(scheme)
+	if funcs != nil {
+		builder = builder.WithInterceptorFuncs(*funcs)
+	}
+
+	c := builder.Build()
 
 	// Create organization
 	organization := &unikornv1.Organization{
@@ -102,8 +117,8 @@ func setupTestClient(t *testing.T) client.Client {
 		},
 	}
 
-	require.NoError(t, c.Create(t.Context(), organization))
-	require.NoError(t, c.Update(t.Context(), organization)) // Update status
+	require.NoError(tb, c.Create(tb.Context(), organization))
+	require.NoError(tb, c.Update(tb.Context(), organization)) // Update status
 
 	return c
 }
@@ -145,7 +160,7 @@ func setupGroupTestFixture(t *testing.T) *groupTestFixture {
 
 	return &groupTestFixture{
 		client:       c,
-		groupsClient: groups.New(c, testNamespace, issuer),
+		groupsClient: groups.New(c, testNamespace, issuer, userdb.NewUserDatabase(c, testNamespace)),
 		issuer:       issuer,
 	}
 }

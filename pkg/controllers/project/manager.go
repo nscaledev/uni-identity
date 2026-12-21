@@ -32,6 +32,8 @@ import (
 	controllermetrics "github.com/unikorn-cloud/identity/pkg/controllers/metrics"
 	"github.com/unikorn-cloud/identity/pkg/provisioners/project"
 
+	"k8s.io/utils/clock"
+
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -55,14 +57,20 @@ func (*Factory) Options() coremanager.ControllerOptions {
 	return nil
 }
 
-// Initialize registers metrics that follow the manager lifecycle.
+// Initialize registers the controller's metrics: readiness follows the manager
+// lifecycle, the held delete gauges last for the process.
 func (*Factory) Initialize(_ context.Context, manager manager.Manager, _ *options.Options) error {
 	reporter, err := controllermetrics.New(otel.Meter(constants.Application), constants.ServiceDescriptor())
 	if err != nil {
 		return err
 	}
 
-	return manager.Add(reporter)
+	if err := manager.Add(reporter); err != nil {
+		return err
+	}
+
+	// Read from this replica's cache at scrape time.
+	return controllermetrics.RegisterHeldDeletes(otel.Meter(constants.Application), manager.GetClient(), clock.RealClock{})
 }
 
 // Reconciler returns a new reconciler instance.

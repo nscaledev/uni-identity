@@ -156,7 +156,12 @@ var _ = Describe("Project Administrator Role", Ordered, ContinueOnFailure, func(
 		roleIndex := slices.IndexFunc(roles, func(role identityopenapi.RoleRead) bool {
 			return role.Metadata.Name == projectAdministratorRole
 		})
-		Expect(roleIndex).To(BeNumerically(">=", 0), "the chart must install the %s role", projectAdministratorRole)
+		// Environments deployed before the role existed don't install it. Kind always does, and its
+		// no-skips check fails the run if these specs skip there.
+		if roleIndex < 0 {
+			Skip("the deployed chart does not install the " + projectAdministratorRole + " role")
+		}
+
 		Expect(roles[roleIndex].Grantable).To(BeTrue(),
 			"an organization administrator must be able to grant the %s role", projectAdministratorRole)
 

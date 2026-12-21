@@ -363,7 +363,7 @@ func TestClient_CreateRefusesAnExistingSubjectWithANonASCIICapital(t *testing.T)
 func TestClient_CreateRefusesANonASCIICapitalBeforeAnyCall(t *testing.T) {
 	t.Parallel()
 
-	usersClient := users.New(nil, testNamespace, handlercommon.IssuerValue{})
+	usersClient := users.New(nil, nil, testNamespace, handlercommon.IssuerValue{})
 
 	var err error
 
