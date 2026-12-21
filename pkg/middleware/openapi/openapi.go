@@ -74,7 +74,7 @@ type Options struct {
 	// ACLCacheSize defines the size of the ACL cache.
 	ACLCacheSize int
 
-	// ACLCacheTimeout defines how long to retain an ACL before refreshing.
+	// ACLCacheTimeout defines how long a read can use a cached ACL.
 	ACLCacheTimeout time.Duration
 }
 
@@ -82,7 +82,7 @@ func (o *Options) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&o.runtimeSchemaValidation, "runtime-schema-validation", true, "Enables runtime OpenAPI schema response validation")
 	f.BoolVar(&o.runtimeSchemaValidationPanic, "runtime-schema-validation-panic", true, "Enables a panic on OpenAPI schema response validation error")
 	f.IntVar(&o.ACLCacheSize, "acl-cache-size", 1<<16, "Size of the ACL cache")
-	f.DurationVar(&o.ACLCacheTimeout, "acl-cache-timeout", time.Minute, "Duration to cache ACLs for")
+	f.DurationVar(&o.ACLCacheTimeout, "acl-cache-timeout", time.Minute, "Duration a cached ACL can serve read requests")
 }
 
 // authorizationInfo is request local storage to propagate authorization
@@ -296,13 +296,30 @@ func (v *Validator) validateAuthentication(ctx context.Context, input *openapi3f
 	return v.authorizer.Authorize(input)
 }
 
-func (v *Validator) getACL(ctx context.Context, info *authorization.Info, organizationID string) (*identityapi.Acl, error) {
+// readOnlyMethod reports whether a request with this method cannot change state, so
+// that it may be authorized from a cached ACL.  Any other method, including one that
+// is not known, is treated as a write.
+func readOnlyMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+
+	return false
+}
+
+// getACL returns the ACL for the caller.  A cached ACL can be as old as the cache
+// timeout, so a request that changes state sets fresh to rebuild it: a grant that was
+// removed in that time must not authorize a write.  The rebuilt ACL still replaces
+// the cached one, so a read that starts later with the same token and organization
+// scope uses it.
+func (v *Validator) getACL(ctx context.Context, info *authorization.Info, organizationID string, fresh bool) (*identityapi.Acl, error) {
 	cacheKey, err := aclCacheKey(ctx, info, organizationID)
 	if err != nil {
 		return nil, errors.OAuth2InvalidRequest("acl cache key generation failure").WithError(err)
 	}
 
-	if acl, ok := v.acls.Get(cacheKey); ok {
+	if acl, ok := v.acls.Get(cacheKey); ok && !fresh {
 		return acl, nil
 	}
 
@@ -458,7 +475,7 @@ func (v *Validator) validateRequest(r *http.Request, route *routers.Route, param
 			return err
 		}
 
-		acl, err := v.getACL(ctx, info, params["organizationID"])
+		acl, err := v.getACL(ctx, info, params["organizationID"], !readOnlyMethod(r.Method))
 		if err != nil {
 			authInfo.err = err
 			return err

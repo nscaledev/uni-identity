@@ -664,7 +664,8 @@ Do not add a label-selected, cluster-wide List here; index it instead (see
   projects, organization mappings, and label-based queries.
 - `New` takes a `client.Reader`; the package never writes. In the server it is the informer cache,
   so an ACL build makes no API server call. A change to a Role, Group, Project or Organization
-  reaches an ACL within the watch lag, plus the ACL cache timeout where the caller caches ACLs. A
+  reaches an ACL within the watch lag, plus the ACL cache timeout where the caller caches ACLs for
+  reads. The identity API server never uses a cached ACL for a request that changes state. A
   project or organization the cache has not seen yet is missing from the ACL until it has: an
   unscoped ACL build skips (and logs) a membership whose organization is not cached, and a group
   role that is not cached. A role missing for a global role binding still fails the ACL: those

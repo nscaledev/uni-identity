@@ -47,6 +47,26 @@ paths:
       responses:
         "200":
           $ref: '#/components/responses/okResponse'
+  /resource:
+    description: Endpoint with the remaining methods that change state, used to check ACL freshness
+    put:
+      security:
+        - oauth2Authentication: []
+      responses:
+        "200":
+          $ref: '#/components/responses/okResponse'
+    patch:
+      security:
+        - oauth2Authentication: []
+      responses:
+        "200":
+          $ref: '#/components/responses/okResponse'
+    delete:
+      security:
+        - oauth2Authentication: []
+      responses:
+        "200":
+          $ref: '#/components/responses/okResponse'
 components:
   securitySchemes:
     oauth2Authentication:
